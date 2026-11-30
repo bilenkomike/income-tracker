@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react';
-import { CURRENCIES } from './currencies';
+import { currencyOptions } from './currencies';
 
 export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
   return (
@@ -42,7 +42,7 @@ export function MoneyField({
           onChange={(e) => onAmount(e.target.value)}
         />
         <select aria-label={`${label} currency`} value={currency} onChange={(e) => onCurrency(e.target.value)}>
-          {CURRENCIES.map((c) => (
+          {currencyOptions(currency).map((c) => (
             <option key={c}>{c}</option>
           ))}
         </select>

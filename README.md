@@ -9,7 +9,7 @@ Personal income and expense tracker, built as an installable web app (PWA) for i
 - Shift timer: pick a restaurant, tap **Start shift**, tap **End shift** when you leave. The running shift survives closing the app. Tips can be added right away or later from **Tips to add**
 - Actual pay from the payslip per restaurant and month, shown next to the estimate (hours × rate) with the difference; the actual amount replaces the estimate in the totals
 - Plain income entries and expenses
-- A currency on every entry (EUR by default), converted with the European Central Bank's daily rates from [frankfurter.dev](https://frankfurter.dev), plus the Ukrainian hryvnia (UAH) from the [National Bank of Ukraine](https://bank.gov.ua/en/open-data/api-dev)
+- A currency on every entry: EUR (default), USD, GBP or UAH, converted with the European Central Bank's daily rates from [frankfurter.dev](https://frankfurter.dev), and the Ukrainian hryvnia (UAH) from the [National Bank of Ukraine](https://bank.gov.ua/en/open-data/api-dev)
 - Monthly totals (hourly pay, card tips, cash tips, other income, expenses by category, per restaurant) and a current balance
 - Backup export and restore (JSON) and CSV export for spreadsheets
 - Works offline and installs to the iPhone home screen

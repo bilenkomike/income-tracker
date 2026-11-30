@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { todayIso, type Ledger } from '../domain';
 import { createBackup, downloadFile, ledgerToCsv, parseBackup, restoreBackup } from '../data/backup';
 import { requestPersistentStorage } from '../data/db';
-import { CURRENCIES } from './currencies';
+import { currencyOptions } from './currencies';
 import { Field } from './fields';
 import { useReportCurrency, useSetting } from './hooks';
 
@@ -44,9 +44,9 @@ export function SettingsView({ ledger }: { ledger: Ledger }) {
       </header>
 
       <section className="card form">
-        <Field label="Show totals in" hint="Each entry is converted at the ECB rate of its own date.">
+        <Field label="Show totals in" hint="Each entry is converted at the official rate of its own date (ECB, and National Bank of Ukraine for UAH).">
           <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
-            {CURRENCIES.map((c) => (
+            {currencyOptions(currency).map((c) => (
               <option key={c}>{c}</option>
             ))}
           </select>
