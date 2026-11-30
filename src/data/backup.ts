@@ -33,6 +33,7 @@ export function parseBackup(text: string): Backup {
     ledger: {
       workplaces: l.workplaces ?? [],
       shifts: l.shifts ?? [],
+      actualPay: l.actualPay ?? [],
       income: l.income ?? [],
       expenses: l.expenses ?? [],
       balances: l.balances ?? [],
@@ -43,10 +44,11 @@ export function parseBackup(text: string): Backup {
 /** Replace everything on this device with the backup's contents. */
 export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<void> {
   const { ledger } = backup;
-  await d.transaction('rw', [d.workplaces, d.shifts, d.income, d.expenses, d.balances], async () => {
+  await d.transaction('rw', [d.workplaces, d.shifts, d.actualPay, d.income, d.expenses, d.balances], async () => {
     await Promise.all([
       d.workplaces.clear(),
       d.shifts.clear(),
+      d.actualPay.clear(),
       d.income.clear(),
       d.expenses.clear(),
       d.balances.clear(),
@@ -54,6 +56,7 @@ export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<
     await Promise.all([
       d.workplaces.bulkAdd(ledger.workplaces),
       d.shifts.bulkAdd(ledger.shifts),
+      d.actualPay.bulkAdd(ledger.actualPay ?? []),
       d.income.bulkAdd(ledger.income),
       d.expenses.bulkAdd(ledger.expenses),
       d.balances.bulkAdd(ledger.balances),
@@ -78,6 +81,9 @@ export function ledgerToCsv(ledger: Ledger): string {
     push(s.date, 'shift pay', place, s.note ?? '', s.hours, shiftPay(s));
     push(s.date, 'card tips', place, '', '', s.cardTips);
     push(s.date, 'cash tips', place, '', '', s.cashTips);
+  }
+  for (const a of ledger.actualPay ?? []) {
+    push(a.date, 'actual pay', names.get(a.workplaceId) ?? '', `pay for ${a.month}${a.note ? ` (${a.note})` : ''}`, '', a.amount);
   }
   for (const i of ledger.income) push(i.date, 'income', i.category ?? '', i.description ?? '', '', i.amount);
   for (const e of ledger.expenses) {

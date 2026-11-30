@@ -8,7 +8,14 @@ export interface WorkplaceTotals {
   name: string;
   shifts: number;
   hours: number;
+  /** Hourly pay used in the totals: the actual pay when entered, otherwise the estimate. */
   pay: Money;
+  /** Hours x rate from the shifts. */
+  estimatedPay: Money;
+  /** From the payslip, when entered. */
+  actualPay?: Money;
+  /** actualPay - estimatedPay, when the actual pay is entered. */
+  difference?: Money;
   cardTips: Money;
   cashTips: Money;
   total: Money;
@@ -18,7 +25,10 @@ export interface MonthlySummary {
   month: IsoMonth;
   currency: CurrencyCode;
   hours: number;
+  /** Hourly pay in the totals: actual pay where entered, the estimate elsewhere. */
   shiftPay: Money;
+  /** Hourly pay from hours x rate only. */
+  estimatedShiftPay: Money;
   cardTips: Money;
   cashTips: Money;
   otherIncome: Money;
@@ -66,8 +76,26 @@ export function monthlySummary(
 
   const names = new Map(ledger.workplaces.map((w) => [w.id, w.name]));
   const byWorkplace = new Map<string, WorkplaceTotals>();
+  const place = (workplaceId: string): WorkplaceTotals => {
+    let w = byWorkplace.get(workplaceId);
+    if (!w) {
+      w = {
+        workplaceId,
+        name: names.get(workplaceId) ?? 'Unknown',
+        shifts: 0,
+        hours: 0,
+        pay: zero(currency),
+        estimatedPay: zero(currency),
+        cardTips: zero(currency),
+        cashTips: zero(currency),
+        total: zero(currency),
+      };
+      byWorkplace.set(workplaceId, w);
+    }
+    return w;
+  };
   let hours = 0;
-  let pay = 0;
+  let estimated = 0;
   let card = 0;
   let cash = 0;
 
@@ -77,27 +105,31 @@ export function monthlySummary(
     const c = to(s.cardTips, s.date);
     const k = to(s.cashTips, s.date);
     hours += s.hours;
-    pay += p;
+    estimated += p;
     card += c;
     cash += k;
 
-    const w = byWorkplace.get(s.workplaceId) ?? {
-      workplaceId: s.workplaceId,
-      name: names.get(s.workplaceId) ?? 'Unknown',
-      shifts: 0,
-      hours: 0,
-      pay: zero(currency),
-      cardTips: zero(currency),
-      cashTips: zero(currency),
-      total: zero(currency),
-    };
+    const w = place(s.workplaceId);
     w.shifts += 1;
     w.hours += s.hours;
-    w.pay.amountMinor += p;
+    w.estimatedPay.amountMinor += p;
     w.cardTips.amountMinor += c;
     w.cashTips.amountMinor += k;
-    w.total.amountMinor += p + c + k;
-    byWorkplace.set(s.workplaceId, w);
+  }
+
+  for (const a of ledger.actualPay ?? []) {
+    if (a.month !== month) continue;
+    const w = place(a.workplaceId);
+    w.actualPay = { amountMinor: (w.actualPay?.amountMinor ?? 0) + to(a.amount, a.date), currency };
+  }
+
+  let pay = 0;
+  for (const w of byWorkplace.values()) {
+    w.hours = Math.round(w.hours * 100) / 100;
+    w.pay = w.actualPay ? { ...w.actualPay } : { ...w.estimatedPay };
+    if (w.actualPay) w.difference = { amountMinor: w.actualPay.amountMinor - w.estimatedPay.amountMinor, currency };
+    w.total = { amountMinor: w.pay.amountMinor + w.cardTips.amountMinor + w.cashTips.amountMinor, currency };
+    pay += w.pay.amountMinor;
   }
 
   let other = 0;
@@ -121,6 +153,7 @@ export function monthlySummary(
     currency,
     hours: Math.round(hours * 100) / 100,
     shiftPay: m(pay),
+    estimatedShiftPay: m(estimated),
     cardTips: m(card),
     cashTips: m(cash),
     otherIncome: m(other),
@@ -148,6 +181,9 @@ export async function monthlySummaryWithRates(
   }
   for (const e of [...ledger.income, ...ledger.expenses]) {
     if (inMonth(e.date, month) && needsRates(e.amount)) dates.add(e.date);
+  }
+  for (const a of ledger.actualPay ?? []) {
+    if (a.month === month && needsRates(a.amount)) dates.add(a.date);
   }
   const tables = new Map<IsoDate, RateTable>();
   await Promise.all(

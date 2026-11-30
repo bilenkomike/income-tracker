@@ -36,6 +36,19 @@ export interface Shift {
   cardTips: Money;
   cashTips: Money;
   note?: string;
+  /** When the shift was clocked in with the Start button (ISO date-time). */
+  startedAt?: string;
+  /** When the shift was clocked out with the End button (ISO date-time). */
+  endedAt?: string;
+  /** Ended with the timer but tips not entered yet. Cleared once tips are saved. */
+  tipsPending?: boolean;
+}
+
+/** A shift that has been started with the Start button and not ended yet. */
+export interface RunningShift {
+  workplaceId: string;
+  /** ISO date-time the shift started. */
+  startedAt: string;
 }
 
 /** Income entered directly as an amount (salary, freelance, gifts...). */
@@ -66,9 +79,26 @@ export interface BalanceSnapshot {
   note?: string;
 }
 
+/**
+ * The real hourly pay a restaurant paid for a month, from the payslip.
+ * Replaces the estimate (hours x rate) for that restaurant and month; tips stay as entered on the shifts.
+ */
+export interface ActualPay {
+  id: string;
+  workplaceId: string;
+  /** The month the work was done in. */
+  month: IsoMonth;
+  amount: Money;
+  /** When it was paid; used for the exchange rate. */
+  date: IsoDate;
+  note?: string;
+}
+
 export interface Ledger {
   workplaces: Workplace[];
   shifts: Shift[];
+  /** Optional so older backups and callers keep working. */
+  actualPay?: ActualPay[];
   income: IncomeEntry[];
   expenses: Expense[];
   balances: BalanceSnapshot[];
@@ -85,4 +115,6 @@ export interface RateTable {
   publishedDate: IsoDate;
   base: 'EUR';
   rates: Record<CurrencyCode, number>;
+  /** Some extra source (e.g. UAH from the National Bank of Ukraine) failed; fetch again next time. */
+  incomplete?: boolean;
 }

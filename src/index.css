@@ -113,3 +113,35 @@ p { margin: 0 0 10px; }
 .chip.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .check { display: flex; align-items: center; gap: 8px; }
 .check input { width: 20px; height: 20px; }
+
+/* Shift timer */
+.timer-card { display: flex; flex-direction: column; gap: 10px; }
+.timer-card h3 { margin: 0; }
+.start-btn, .end-btn { min-height: 52px; font-size: 1.05rem; }
+.timer-card.running { border-color: var(--pos); box-shadow: inset 4px 0 0 var(--pos); }
+.timer-top { display: flex; align-items: center; gap: 8px; }
+.pulse { width: 10px; height: 10px; border-radius: 50%; background: var(--pos); animation: pulse 1.6s ease-in-out infinite; flex: none; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+.timer-elapsed { font-size: 2.6rem; line-height: 1; }
+.timer-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.inline-time { border: 1px solid var(--border); background: var(--bg); border-radius: 8px; padding: 2px 6px; font-size: 16px; min-height: 32px; }
+.timer-actions { display: grid; grid-template-columns: auto 1fr; gap: 8px; }
+.end-btn { background: var(--neg) !important; border-color: var(--neg) !important; }
+.badge { display: inline-block; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 0.8rem; text-align: center; vertical-align: 2px; }
+.add-tips { color: var(--accent); font-weight: 600; white-space: nowrap; }
+.shift-recap { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.link-btn { background: none; border: 0; padding: 4px 0 0; color: var(--accent); cursor: pointer; }
+.form-actions .btn { padding-left: 12px; padding-right: 12px; }
+
+/* Actual pay vs estimate */
+.places { list-style: none; margin: 0; padding: 0; }
+.places li + li { border-top: 1px solid var(--border); }
+.place-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; width: 100%; padding: 8px 0; background: none; border: 0; text-align: left; cursor: pointer; }
+.place-name { display: flex; flex-direction: column; min-width: 0; }
+.place-total { font-variant-numeric: tabular-nums; text-align: right; }
+.place-pay { grid-column: 1 / -1; font-variant-numeric: tabular-nums; }
+.link { color: var(--accent); font-weight: 600; }
+.compare { display: flex; flex-direction: column; gap: 2px; }
+.nudge { display: flex; flex-direction: column; gap: 8px; background: var(--banner); border-color: transparent; }
+.nudge .chips { margin: 0; }
