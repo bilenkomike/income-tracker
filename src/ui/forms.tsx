@@ -6,7 +6,10 @@ import {
   shiftPay,
   toMajor,
   todayIso,
+  localTime,
+  type ActualPay,
   type BalanceSnapshot,
+  type Money,
   type Expense,
   type IncomeEntry,
   type Ledger,
@@ -23,7 +26,9 @@ export type Editing =
   | { kind: 'income'; entry?: IncomeEntry }
   | { kind: 'expense'; entry?: Expense }
   | { kind: 'balance'; entry?: BalanceSnapshot }
-  | { kind: 'workplace'; entry?: Workplace };
+  | { kind: 'workplace'; entry?: Workplace }
+  | { kind: 'tips'; entry: Shift }
+  | { kind: 'actualPay'; workplaceId: string; month: string; estimate?: Money; entry?: ActualPay };
 
 const TITLES: Record<Editing['kind'], string> = {
   shift: 'Shift',
@@ -31,6 +36,8 @@ const TITLES: Record<Editing['kind'], string> = {
   expense: 'Expense',
   balance: 'Balance',
   workplace: 'Restaurant',
+  tips: 'Tips',
+  actualPay: 'Actual pay',
 };
 
 export function EditorSheet({
@@ -50,13 +57,17 @@ export function EditorSheet({
       <div className="sheet" role="dialog" aria-modal="true" aria-label={TITLES[editing.kind]} onClick={(e) => e.stopPropagation()}>
         <div className="sheet-head">
           <h2>
-            {isNew ? 'New' : 'Edit'} {TITLES[editing.kind].toLowerCase()}
+            {editing.kind === 'tips'
+              ? 'Add tips'
+              : editing.kind === 'actualPay'
+                ? 'Actual pay'
+                : `${isNew ? 'New' : 'Edit'} ${TITLES[editing.kind].toLowerCase()}`}
           </h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             ✕
           </button>
         </div>
-        {isNew && editing.kind !== 'workplace' && (
+        {isNew && (editing.kind === 'shift' || editing.kind === 'income' || editing.kind === 'expense' || editing.kind === 'balance') && (
           <div className="segmented" role="tablist">
             {(['shift', 'income', 'expense', 'balance'] as const).map((k) => (
               <button key={k} role="tab" aria-selected={editing.kind === k} onClick={() => onEdit({ kind: k })}>
@@ -73,6 +84,10 @@ export function EditorSheet({
           <ExpenseForm key={editing.entry?.id ?? 'new'} entry={editing.entry} ledger={ledger} onDone={onClose} />
         )}
         {editing.kind === 'balance' && <BalanceForm key={editing.entry?.id ?? 'new'} entry={editing.entry} onDone={onClose} />}
+        {editing.kind === 'tips' && (
+          <TipsForm key={editing.entry.id} entry={editing.entry} ledger={ledger} onDone={onClose} onEditShift={() => onEdit({ kind: 'shift', entry: editing.entry })} />
+        )}
+        {editing.kind === 'actualPay' && <ActualPayForm key={`${editing.workplaceId}-${editing.month}`} editing={editing} ledger={ledger} onDone={onClose} />}
         {editing.kind === 'workplace' && <WorkplaceForm key={editing.entry?.id ?? 'new'} entry={editing.entry} onDone={onClose} />}
       </div>
     </div>
@@ -142,8 +157,8 @@ function ShiftForm({
   const [workplaceId, setWorkplaceId] = useState(initialPlace);
   const [date, setDate] = useState(entry?.date ?? todayIso());
   const [hours, setHours] = useState(entry ? String(entry.hours) : '');
-  const [start, setStart] = useState('');
-  const [end, setEnd] = useState('');
+  const [start, setStart] = useState(entry?.startedAt ? localTime(entry.startedAt) : '');
+  const [end, setEnd] = useState(entry?.endedAt ? localTime(entry.endedAt) : '');
   const rate = useMoneyState(entry?.hourlyRate ?? places.find((p) => p.id === initialPlace)?.hourlyRate);
   const card = useMoneyState(entry?.cardTips);
   const cash = useMoneyState(entry?.cashTips);
@@ -198,6 +213,10 @@ function ShiftForm({
       cardTips: money(c, card.currency),
       cashTips: money(k, cash.currency),
       note: note.trim() || undefined,
+      startedAt: entry?.startedAt,
+      endedAt: entry?.endedAt,
+      // Still waiting for tips only while none have been entered.
+      tipsPending: entry?.tipsPending && c === 0 && k === 0 ? true : undefined,
     });
     onDone();
   };
@@ -241,6 +260,130 @@ function ShiftForm({
       />
       <MoneyField label="Card tips" amount={card.amount} currency={card.currency} onAmount={card.setAmount} onCurrency={card.setCurrency} />
       <MoneyField label="Cash tips" amount={cash.amount} currency={cash.currency} onAmount={cash.setAmount} onCurrency={cash.setCurrency} />
+      <Field label="Note">
+        <input value={note} placeholder="Optional" onChange={(e) => setNote(e.target.value)} />
+      </Field>
+    </FormShell>
+  );
+}
+
+/** Quick tips entry for a shift that was ended with the timer. */
+function TipsForm({ entry, ledger, onDone, onEditShift }: { entry: Shift; ledger: Ledger; onDone: () => void; onEditShift: () => void }) {
+  const card = useMoneyState(entry.cardTips.amountMinor ? entry.cardTips : { amountMinor: 0, currency: entry.hourlyRate.currency });
+  const cash = useMoneyState(entry.cashTips.amountMinor ? entry.cashTips : { amountMinor: 0, currency: entry.hourlyRate.currency });
+  const [error, setError] = useState<string>();
+  const place = ledger.workplaces.find((w) => w.id === entry.workplaceId)?.name ?? 'Shift';
+  const times = entry.startedAt && entry.endedAt ? `${localTime(entry.startedAt)}–${localTime(entry.endedAt)} · ` : '';
+
+  const save = async (noTips = false) => {
+    const c = noTips ? 0 : parseAmount(card.amount);
+    const k = noTips ? 0 : parseAmount(cash.amount);
+    if ([c, k].some((v) => Number.isNaN(v) || v < 0)) return setError('Tips must be positive numbers.');
+    await db.shifts.update(entry.id, {
+      cardTips: money(c, card.currency),
+      cashTips: money(k, cash.currency),
+      tipsPending: undefined,
+    });
+    onDone();
+  };
+
+  return (
+    <form className="form" onSubmit={(e) => (e.preventDefault(), save())} noValidate>
+      <div className="card shift-recap">
+        <strong>{place}</strong>
+        <span className="muted small">
+          {times}
+          {entry.hours} h × {formatMoney(entry.hourlyRate)} = {formatMoney(shiftPay(entry))}
+        </span>
+        <button type="button" className="link-btn small" onClick={onEditShift}>
+          Fix hours or times
+        </button>
+      </div>
+      <MoneyField label="Card tips" amount={card.amount} currency={card.currency} onAmount={card.setAmount} onCurrency={card.setCurrency} />
+      <MoneyField label="Cash tips" amount={cash.amount} currency={cash.currency} onAmount={cash.setAmount} onCurrency={cash.setCurrency} />
+      {error && <p className="form-error">{error}</p>}
+      <div className="form-actions">
+        <button type="button" className="btn" onClick={onDone}>
+          Later
+        </button>
+        <button type="button" className="btn" onClick={() => save(true)}>
+          No tips
+        </button>
+        <button type="submit" className="btn primary">
+          Save tips
+        </button>
+      </div>
+      <p className="muted small">Not sure yet? Tap Later. The shift stays under “Tips to add” on the Month screen.</p>
+    </form>
+  );
+}
+
+/** The real hourly pay for a restaurant and month, from the payslip, compared with the estimate. */
+function ActualPayForm({
+  editing,
+  ledger,
+  onDone,
+}: {
+  editing: Extract<Editing, { kind: 'actualPay' }>;
+  ledger: Ledger;
+  onDone: () => void;
+}) {
+  const { workplaceId, month, estimate } = editing;
+  const existing = editing.entry ?? (ledger.actualPay ?? []).find((a) => a.workplaceId === workplaceId && a.month === month);
+  const m = useMoneyState(existing?.amount ?? (estimate ? { amountMinor: 0, currency: estimate.currency } : undefined));
+  const [date, setDate] = useState(existing?.date ?? todayIso());
+  const [note, setNote] = useState(existing?.note ?? '');
+  const [error, setError] = useState<string>();
+  const place = ledger.workplaces.find((w) => w.id === workplaceId)?.name ?? 'Restaurant';
+  const [y, mo] = month.split('-').map(Number);
+  const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date(y, mo - 1, 1));
+
+  const a = parseAmount(m.amount);
+  const diff =
+    estimate && a > 0 && m.currency === estimate.currency
+      ? money(a, m.currency).amountMinor - estimate.amountMinor
+      : undefined;
+
+  const save = async () => {
+    if (!(a > 0)) return setError('Enter the amount from your payslip.');
+    if (!date) return setError('Pick the pay date.');
+    await db.actualPay.put({
+      id: existing?.id ?? newId(),
+      workplaceId,
+      month,
+      amount: money(a, m.currency),
+      date,
+      note: note.trim() || undefined,
+    });
+    onDone();
+  };
+
+  return (
+    <FormShell
+      onSubmit={save}
+      error={error}
+      onDelete={existing ? async () => (await db.actualPay.delete(existing.id), onDone()) : undefined}
+    >
+      <p className="muted">
+        What <strong>{place}</strong> actually paid for your hours in <strong>{monthName}</strong>, without tips. It replaces the
+        estimate in that month's totals.
+      </p>
+      {estimate && (
+        <div className="card compare">
+          <span className="muted small">Estimated from your shifts</span>
+          <strong>{formatMoney(estimate)}</strong>
+          {diff !== undefined && (
+            <span className={diff < 0 ? 'neg small' : 'pos small'}>
+              {diff === 0 ? 'Exactly as estimated' : `${diff > 0 ? '+' : '−'}${formatMoney({ amountMinor: Math.abs(diff), currency: m.currency })} vs estimate`}
+              {diff !== 0 && estimate.amountMinor > 0 && ` (${diff > 0 ? '+' : ''}${((diff / estimate.amountMinor) * 100).toFixed(1)}%)`}
+            </span>
+          )}
+        </div>
+      )}
+      <MoneyField label="Actual pay" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
+      <Field label="Paid on">
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </Field>
       <Field label="Note">
         <input value={note} placeholder="Optional" onChange={(e) => setNote(e.target.value)} />
       </Field>

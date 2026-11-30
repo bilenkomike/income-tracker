@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type {
+  ActualPay,
   BalanceSnapshot,
   Expense,
   IncomeEntry,
@@ -19,6 +20,7 @@ export interface Setting {
 export class TrackerDb extends Dexie {
   workplaces!: EntityTable<Workplace, 'id'>;
   shifts!: EntityTable<Shift, 'id'>;
+  actualPay!: EntityTable<ActualPay, 'id'>;
   income!: EntityTable<IncomeEntry, 'id'>;
   expenses!: EntityTable<Expense, 'id'>;
   balances!: EntityTable<BalanceSnapshot, 'id'>;
@@ -36,20 +38,23 @@ export class TrackerDb extends Dexie {
       rates: 'date',
       settings: 'key',
     });
+    // v2: real monthly pay per restaurant from the payslip.
+    this.version(2).stores({ actualPay: 'id, month, workplaceId' });
   }
 }
 
 export const db = new TrackerDb();
 
 export async function loadLedger(d: TrackerDb = db): Promise<Ledger> {
-  const [workplaces, shifts, income, expenses, balances] = await Promise.all([
+  const [workplaces, shifts, actualPay, income, expenses, balances] = await Promise.all([
     d.workplaces.toArray(),
     d.shifts.toArray(),
+    d.actualPay.toArray(),
     d.income.toArray(),
     d.expenses.toArray(),
     d.balances.toArray(),
   ]);
-  return { workplaces, shifts, income, expenses, balances };
+  return { workplaces, shifts, actualPay, income, expenses, balances };
 }
 
 /** Exchange rates cached in IndexedDB so past months work offline. */

@@ -12,6 +12,7 @@ import {
   monthlySummary,
   monthlySummaryWithRates,
   shiftPay,
+  WithUahProvider,
   type Ledger,
   type RateTable,
   type Shift,
@@ -207,5 +208,95 @@ describe('currentBalance', () => {
     const usd = { ...ledger, balances: [{ id: 'u', date: '2026-11-20', amount: money(110, 'USD') }] };
     const b = await currentBalanceWithRates(usd, '2026-11-29', { getRates: async (d) => rates(d) });
     expect(b.balance).toEqual(money(100));
+  });
+});
+
+describe('actual pay from the payslip', () => {
+  const t = table('2026-12-05', { USD: 1.25 });
+  const ledger: Ledger = {
+    workplaces: [
+      { id: 'a', name: 'Restaurant A', hourlyRate: money(10) },
+      { id: 'b', name: 'Restaurant B', hourlyRate: money(12) },
+    ],
+    shifts: [
+      shift({ workplaceId: 'a', hours: 8, cardTips: money(20) }),
+      shift({ workplaceId: 'a', hours: 4, date: '2026-11-03' }),
+      shift({ workplaceId: 'b', hours: 5, hourlyRate: money(12) }),
+    ],
+    actualPay: [
+      { id: 'p1', workplaceId: 'a', month: '2026-11', amount: money(112.5), date: '2026-12-05' },
+      { id: 'p2', workplaceId: 'a', month: '2026-10', amount: money(999), date: '2026-11-05' },
+    ],
+    income: [],
+    expenses: [],
+    balances: [],
+  };
+
+  it('replaces the estimate for that restaurant and shows the difference', () => {
+    const s = monthlySummary(ledger, '2026-11', () => t);
+    const a = s.byWorkplace.find((w) => w.workplaceId === 'a')!;
+    const b = s.byWorkplace.find((w) => w.workplaceId === 'b')!;
+    expect(a.estimatedPay).toEqual(money(120));
+    expect(a.actualPay).toEqual(money(112.5));
+    expect(a.difference).toEqual(money(-7.5));
+    expect(a.pay).toEqual(money(112.5));
+    expect(a.total).toEqual(money(132.5));
+    expect(b.actualPay).toBeUndefined();
+    expect(b.pay).toEqual(money(60));
+    expect(s.estimatedShiftPay).toEqual(money(180));
+    expect(s.shiftPay).toEqual(money(172.5));
+    expect(s.totalIncome).toEqual(money(192.5));
+  });
+
+  it('converts actual pay at the rate of its pay date', () => {
+    const l: Ledger = {
+      ...ledger,
+      actualPay: [{ id: 'p', workplaceId: 'a', month: '2026-11', amount: money(125, 'USD'), date: '2026-12-05' }],
+    };
+    const a = monthlySummary(l, '2026-11', () => t).byWorkplace.find((w) => w.workplaceId === 'a')!;
+    expect(a.actualPay).toEqual(money(100));
+  });
+
+  it('counts a restaurant with actual pay but no shifts that month', () => {
+    const s = monthlySummary(ledger, '2026-10', () => t);
+    expect(s.byWorkplace).toHaveLength(1);
+    expect(s.byWorkplace[0].pay).toEqual(money(999));
+    expect(s.byWorkplace[0].difference).toEqual(money(999));
+  });
+});
+
+describe('UAH from the National Bank of Ukraine', () => {
+  const ecb = { getRates: async (date: string) => table(date, { USD: 1.1 }) };
+  const ok = (body: unknown) => async () => ({ ok: true, status: 200, json: async () => body });
+
+  it('adds UAH per EUR to the table and cross converts', async () => {
+    const fetchFn = vi.fn(ok([{ cc: 'EUR', rate: 48, exchangedate: '27.11.2026' }]));
+    const p = new WithUahProvider(ecb, fetchFn, () => '2026-11-30');
+    const t = await p.getRates('2026-11-27');
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringContaining('valcode=EUR&date=20261127&json'));
+    expect(t.rates.UAH).toBe(48);
+    expect(t.incomplete).toBeUndefined();
+    expect(convert(money(480, 'UAH'), 'EUR', t)).toEqual(money(10));
+    expect(convert(money(480, 'UAH'), 'USD', t)).toEqual(money(11, 'USD'));
+  });
+
+  it('asks for today when the date is in the future', async () => {
+    const fetchFn = vi.fn(ok([{ cc: 'EUR', rate: 48, exchangedate: '30.11.2026' }]));
+    await new WithUahProvider(ecb, fetchFn, () => '2026-11-30').getRates('2026-12-02');
+    expect(fetchFn).toHaveBeenCalledWith(expect.stringContaining('date=20261130'));
+  });
+
+  it('keeps ECB rates and marks the table incomplete when NBU fails, so the cache retries', async () => {
+    const fail = vi.fn(async () => ({ ok: false, status: 503, json: async () => null }));
+    const store = new MemoryRateStore();
+    const cached = new CachedRateProvider(store, new WithUahProvider(ecb, fail, () => '2026-11-30'), () => '2026-11-30');
+    const t1 = await cached.getRates('2026-11-27');
+    expect(t1.incomplete).toBe(true);
+    expect(t1.rates.USD).toBe(1.1);
+
+    const good = new WithUahProvider(ecb, vi.fn(ok([{ cc: 'EUR', rate: 48, exchangedate: '27.11.2026' }])), () => '2026-11-30');
+    const t2 = await new CachedRateProvider(store, good, () => '2026-11-30').getRates('2026-11-27');
+    expect(t2.rates.UAH).toBe(48);
+    expect((await store.get('2026-11-27'))?.incomplete).toBeUndefined();
   });
 });

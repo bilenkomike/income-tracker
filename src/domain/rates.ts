@@ -51,6 +51,49 @@ export class FrankfurterProvider implements RateProvider {
   }
 }
 
+export const NBU_URL = 'https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange';
+
+interface NbuRate {
+  cc: string;
+  /** UAH for one unit of `cc`. */
+  rate: number;
+  exchangedate: string;
+}
+
+/**
+ * Adds the Ukrainian hryvnia, which the ECB does not publish, using the official
+ * National Bank of Ukraine rate (free, no key). UAH per EUR goes straight into the EUR-based table,
+ * so UAH converts to every other currency through EUR.
+ * If the NBU call fails the ECB rates are still returned, marked incomplete so they are fetched again later.
+ */
+export class WithUahProvider implements RateProvider {
+  private readonly base: RateProvider;
+  private readonly fetchFn: FetchFn;
+  private readonly today: () => IsoDate;
+
+  constructor(base: RateProvider, fetchFn: FetchFn = (url) => fetch(url), today: () => IsoDate = todayIso) {
+    this.base = base;
+    this.fetchFn = fetchFn;
+    this.today = today;
+  }
+
+  async getRates(date: IsoDate): Promise<RateTable> {
+    const [table, uah] = await Promise.all([this.base.getRates(date), this.uahPerEur(date).catch(() => undefined)]);
+    if (uah === undefined) return { ...table, incomplete: true };
+    return { ...table, rates: { ...table.rates, UAH: uah } };
+  }
+
+  private async uahPerEur(date: IsoDate): Promise<number> {
+    const day = (date > this.today() ? this.today() : date).replace(/-/g, '');
+    const res = await this.fetchFn(`${NBU_URL}?valcode=EUR&date=${day}&json`);
+    if (!res.ok) throw new Error(`NBU rate request failed (${res.status})`);
+    const body = (await res.json()) as NbuRate[];
+    const rate = body.find((r) => r.cc === 'EUR')?.rate;
+    if (!(typeof rate === 'number' && rate > 0)) throw new Error('NBU returned no EUR rate');
+    return rate;
+  }
+}
+
 /**
  * Looks in the store first, fetches and saves on a miss, and falls back to the
  * newest stored rates when the network is unavailable.
@@ -70,7 +113,7 @@ export class CachedRateProvider implements RateProvider {
   async getRates(date: IsoDate): Promise<RateTable> {
     const isFinal = date < this.today();
     const cached = await this.store.get(date);
-    if (cached && isFinal) return cached;
+    if (cached && isFinal && !cached.incomplete) return cached;
     try {
       const fresh = await this.remote.getRates(date);
       await this.store.put(fresh);

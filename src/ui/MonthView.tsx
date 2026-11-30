@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { formatMoney, inMonth, shiftPay, todayIso, type Ledger, type Money, type Shift } from '../domain';
 import type { Editing } from './forms';
+import { ShiftTimer, TipsPending } from './ShiftTimer';
+import { PayslipNudge } from './PayslipNudge';
 import { formatDate, shiftMonth, useMonthData, useMonthLabel, useReportCurrency } from './hooks';
 
 const fmt = (m?: Money) => (m ? formatMoney(m) : '…');
@@ -17,6 +19,7 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
   const [currency] = useReportCurrency();
   const { summary: s, balance, error } = useMonthData(ledger, month, currency);
   const label = useMonthLabel(month);
+  const isCurrent = month === todayIso().slice(0, 7);
   const names = new Map(ledger.workplaces.map((w) => [w.id, w.name]));
 
   type Row = { id: string; date: string; title: string; sub?: string; amount: Money; sign: 1 | -1 | 0; edit: Editing };
@@ -29,10 +32,10 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
         id: x.id,
         date: x.date,
         title: names.get(x.workplaceId) ?? 'Shift',
-        sub: `${x.hours} h × ${formatMoney(x.hourlyRate)}${tips ? ` · tips ${tips}` : ''}`,
+        sub: `${x.hours} h × ${formatMoney(x.hourlyRate)}${tips ? ` · tips ${tips}` : x.tipsPending ? ' · tips to add' : ''}`,
         amount: shiftTotal(x),
         sign: 1,
-        edit: { kind: 'shift', entry: x },
+        edit: x.tipsPending ? { kind: 'tips', entry: x } : { kind: 'shift', entry: x },
       };
     }),
     ...ledger.income.filter((x) => inMonth(x.date, month)).map((x): Row => ({
@@ -63,6 +66,10 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
 
       {error && <p className="banner">{error}</p>}
 
+      <ShiftTimer ledger={ledger} onEdit={onEdit} onlyWhenRunning={!isCurrent} />
+      {isCurrent && <TipsPending ledger={ledger} onEdit={onEdit} />}
+      {isCurrent && <PayslipNudge ledger={ledger} onEdit={onEdit} />}
+
       <section className="card balance-card" onClick={() => onEdit({ kind: 'balance' })}>
         <span className="muted">Balance{balance?.from ? '' : ' (tap to set your starting balance)'}</span>
         <strong className="big">{fmt(balance?.balance)}</strong>
@@ -88,11 +95,14 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
         </div>
       </section>
 
-      {s && (s.hours > 0 || s.otherIncome.amountMinor > 0) && (
+      {s && (s.hours > 0 || s.otherIncome.amountMinor > 0 || s.byWorkplace.length > 0) && (
         <section className="card">
           <h3>Income</h3>
           <dl className="lines">
-            <dt>Hourly pay ({s.hours} h)</dt>
+            <dt>
+              Hourly pay ({s.hours} h)
+              {s.byWorkplace.some((w) => !w.actualPay) && <span className="muted small"> {s.byWorkplace.some((w) => w.actualPay) ? 'partly estimated' : 'estimated'}</span>}
+            </dt>
             <dd>{fmt(s.shiftPay)}</dd>
             <dt>Card tips</dt>
             <dd>{fmt(s.cardTips)}</dd>
@@ -104,20 +114,41 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
           {s.byWorkplace.length > 0 && (
             <>
               <h4>By restaurant</h4>
-              <dl className="lines">
+              <ul className="places">
                 {s.byWorkplace.map((w) => (
-                  <div key={w.workplaceId} className="line-group">
-                    <dt>
-                      {w.name}
-                      <span className="muted small">
-                        {' '}
-                        {w.shifts} {w.shifts === 1 ? 'shift' : 'shifts'} · {Math.round(w.hours * 100) / 100} h · tips {fmt({ ...w.cardTips, amountMinor: w.cardTips.amountMinor + w.cashTips.amountMinor })}
+                  <li key={w.workplaceId}>
+                    <button
+                      className="place-row"
+                      onClick={() => onEdit({ kind: 'actualPay', workplaceId: w.workplaceId, month, estimate: w.estimatedPay })}
+                    >
+                      <span className="place-name">
+                        <span>{w.name}</span>
+                        <span className="muted small">
+                          {w.shifts} {w.shifts === 1 ? 'shift' : 'shifts'} · {w.hours} h · tips {fmt({ ...w.cardTips, amountMinor: w.cardTips.amountMinor + w.cashTips.amountMinor })}
+                        </span>
                       </span>
-                    </dt>
-                    <dd>{fmt(w.total)}</dd>
-                  </div>
+                      <span className="place-total">{fmt(w.total)}</span>
+                      <span className="place-pay small">
+                        {w.actualPay ? (
+                          <>
+                            <span className="muted">Pay: est. {fmt(w.estimatedPay)} → actual {fmt(w.actualPay)}</span>
+                            <span className={w.difference!.amountMinor < 0 ? 'neg' : 'pos'}>
+                              {' '}
+                              {w.difference!.amountMinor === 0 ? '±0' : `${w.difference!.amountMinor > 0 ? '+' : '−'}${formatMoney({ ...w.difference!, amountMinor: Math.abs(w.difference!.amountMinor) })}`}
+                              {w.estimatedPay.amountMinor > 0 && w.difference!.amountMinor !== 0 &&
+                                ` (${w.difference!.amountMinor > 0 ? '+' : ''}${((w.difference!.amountMinor / w.estimatedPay.amountMinor) * 100).toFixed(1)}%)`}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="muted">
+                            Pay est. {fmt(w.estimatedPay)} · <span className="link">Enter actual pay</span>
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  </li>
                 ))}
-              </dl>
+              </ul>
             </>
           )}
         </section>

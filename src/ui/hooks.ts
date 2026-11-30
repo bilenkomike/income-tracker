@@ -4,6 +4,7 @@ import {
   CachedRateProvider,
   DEFAULT_CURRENCY,
   FrankfurterProvider,
+  WithUahProvider,
   currentBalanceWithRates,
   monthlySummaryWithRates,
   todayIso,
@@ -15,7 +16,7 @@ import {
 } from '../domain';
 import { DexieRateStore, db, loadLedger } from '../data/db';
 
-export const rateProvider = new CachedRateProvider(new DexieRateStore(), new FrankfurterProvider());
+export const rateProvider = new CachedRateProvider(new DexieRateStore(), new WithUahProvider(new FrankfurterProvider()));
 
 /** The whole ledger, re-read whenever anything in the database changes. */
 export function useLedger(): Ledger | undefined {
