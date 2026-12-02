@@ -130,7 +130,13 @@ export function MonthView({
           <span className="muted small">{isCurrent ? 'Balance now' : month < todayIso().slice(0, 7) ? 'End of month' : 'Balance'}</span>
           <strong className="big">{fmt(balance?.balance)}</strong>
           <span className="muted small">
-            {s && s.expectedPay.amountMinor > 0 ? `+ ${fmt(s.expectedPay)} pay expected` : balance?.from ? 'tap to correct' : 'no balance entered yet'}
+            {balance?.from && balance.from.date !== openingDate(month) && inMonth(balance.from.date, month)
+              ? `from the balance set on ${formatDate(balance.from.date)}`
+              : s && s.expectedPay.amountMinor > 0
+                ? `+ ${fmt(s.expectedPay)} pay expected`
+                : balance?.from
+                  ? 'tap to correct'
+                  : 'no balance entered yet'}
           </span>
         </button>
       </section>

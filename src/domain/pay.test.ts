@@ -125,6 +125,30 @@ describe('hourly pay that comes next month', () => {
     expect(currentBalance(l, '2026-12-02', t).balance).toEqual(money(463.41 + 17.5 + 25.43 - 1.4));
   });
 
+  it('starts from a balance entered mid-month, which hides everything up to and including its day', () => {
+    // Michael's phone on 2 Dec: Gongu pays on day 20 of next month, opening €463.41, plus a balance of
+    // €448.41 entered for 1 Dec. The balance starts from the 1 Dec one, so the 1 Dec cash tips are
+    // treated as already in it: 448.41 + 25.43 - 1.40 = 472.44 instead of 504.94.
+    const l: Ledger = {
+      workplaces: [{ id: 'g', name: 'Gongu', hourlyRate: money(4.35), payDay: 20 }],
+      shifts: [
+        shift({ workplaceId: 'g', date: '2026-12-01', hours: 13.55, hourlyRate: money(4.35), cashTips: money(17.5) }),
+        shift({ workplaceId: 'g', date: '2026-12-02', hours: 10.48, hourlyRate: money(4.35), tipsPending: true }),
+      ],
+      income: [{ id: 'i', date: '2026-12-02', amount: money(25.43) }],
+      expenses: [{ id: 'e', date: '2026-12-02', amount: money(1.4), category: 'Coffee' }],
+      balances: [
+        { id: 'o', date: '2026-11-30', amount: money(463.41) },
+        { id: 'x', date: '2026-12-01', amount: money(448.41) },
+      ],
+    };
+    const b = currentBalance(l, '2026-12-02', t);
+    expect(b.from?.id).toBe('x');
+    expect(b.balance).toEqual(money(472.44));
+    const withoutMidMonth = { ...l, balances: l.balances.filter((x) => x.id === 'o') };
+    expect(currentBalance(withoutMidMonth, '2026-12-02', t).balance).toEqual(money(504.94));
+  });
+
   it('groups income by category', () => {
     const l: Ledger = {
       ...ledger,
