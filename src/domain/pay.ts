@@ -9,9 +9,12 @@ export function shiftPay(shift: Shift): Money {
   };
 }
 
-/** True when the restaurant pays hourly pay in the month after the work. */
-export function paysNextMonth(w?: Workplace): w is Workplace & { payDay: number } {
-  return !!w && typeof w.payDay === 'number' && w.payDay >= 1;
+/** Pay day used when a restaurant has none set. */
+export const DEFAULT_PAY_DAY = 10;
+
+/** True when the restaurant pays hourly pay in the month after the work (the default; payDay 0 opts out). */
+export function paysNextMonth(w?: Workplace): w is Workplace {
+  return !!w && w.payDay !== 0;
 }
 
 /** The month whose totals the hourly pay for `workMonth` belongs to. */
@@ -21,7 +24,7 @@ export function payCountMonth(w: Workplace | undefined, workMonth: IsoMonth): Is
 
 /** When the pay for `workMonth` is expected (only for restaurants that pay next month). */
 export function expectedPayDate(w: Workplace | undefined, workMonth: IsoMonth): IsoDate | undefined {
-  return paysNextMonth(w) ? dayInMonth(shiftMonth(workMonth, 1), w.payDay) : undefined;
+  return paysNextMonth(w) ? dayInMonth(shiftMonth(workMonth, 1), w.payDay ?? DEFAULT_PAY_DAY) : undefined;
 }
 
 /**
@@ -42,10 +45,12 @@ export interface PayItem {
   /** The real amount (it came), not an estimate. */
   received: boolean;
   /**
-   * Whether it is already in your money: real pay, or an estimate for a restaurant that pays on the shift days.
-   * Expected pay for a restaurant that pays next month is not in the balance until it comes.
+   * Whether it is already in your money. Only real pay (it came) is: an estimate is not money you have yet,
+   * whether the restaurant pays next month or at the end of this one.
    */
   inBalance: boolean;
+  /** An estimate from a restaurant that pays next month, waiting for its pay day ("Pay expected" with a Came button). */
+  expected: boolean;
   /** For estimates: the shift it comes from. */
   shift?: Shift;
   /** For real pay: the entry. */
@@ -69,6 +74,7 @@ export function payItems(ledger: Ledger): PayItem[] {
       amount: a.amount,
       received: true,
       inBalance: true,
+      expected: false,
       actual: a,
     });
   }
@@ -85,7 +91,8 @@ export function payItems(ledger: Ledger): PayItem[] {
       rateDate: s.date,
       amount: shiftPay(s),
       received: false,
-      inBalance: !next,
+      inBalance: false,
+      expected: next,
       shift: s,
     });
   }
@@ -103,7 +110,7 @@ export interface ExpectedPay {
 export function expectedPay(ledger: Ledger): ExpectedPay[] {
   const out = new Map<string, ExpectedPay>();
   for (const p of payItems(ledger)) {
-    if (p.inBalance || !p.shift) continue;
+    if (!p.expected || !p.shift) continue;
     const k = `${p.workplaceId}|${p.workMonth}`;
     let e = out.get(k);
     if (!e) out.set(k, (e = { workplaceId: p.workplaceId, workMonth: p.workMonth, date: p.date, shifts: [] }));

@@ -75,8 +75,8 @@ describe('shiftPay', () => {
 describe('monthlySummary', () => {
   const ledger: Ledger = {
     workplaces: [
-      { id: 'a', name: 'Restaurant A', hourlyRate: money(10) },
-      { id: 'b', name: 'Restaurant B', hourlyRate: money(12) },
+      { id: 'a', name: 'Restaurant A', hourlyRate: money(10), payDay: 0 },
+      { id: 'b', name: 'Restaurant B', hourlyRate: money(12), payDay: 0 },
     ],
     shifts: [
       shift({ workplaceId: 'a', hours: 8, cardTips: money(20), cashTips: money(15) }),
@@ -178,7 +178,7 @@ describe('rates', () => {
 
 describe('currentBalance', () => {
   const ledger: Ledger = {
-    workplaces: [{ id: 'a', name: 'A', hourlyRate: money(10) }],
+    workplaces: [{ id: 'a', name: 'A', hourlyRate: money(10), payDay: 0 }],
     shifts: [
       shift({ date: '2026-11-01', hours: 5 }), // before snapshot, ignored
       shift({ date: '2026-11-10', hours: 8, cardTips: money(20), cashTips: money(11, 'USD') }),
@@ -198,13 +198,17 @@ describe('currentBalance', () => {
   it('starts from the latest snapshot and applies later entries', () => {
     const b = currentBalance(ledger, '2026-11-29', rates);
     expect(b.from?.id).toBe('b1');
-    expect(b.incomeSince).toEqual(money(80 + 20 + 10));
+    // Tips only: the hourly pay (8 h x 10) is an estimate until the real amount came.
+    expect(b.incomeSince).toEqual(money(20 + 10));
+    expect(b.tipsSince).toEqual(money(30));
+    expect(b.payReceivedSince).toEqual(money(0));
     expect(b.expensesSince).toEqual(money(50));
-    expect(b.balance).toEqual(money(1000 + 110 - 50));
+    expect(b.balance).toEqual(money(1000 + 30 - 50));
   });
 
   it('works with no snapshot and with a foreign currency snapshot', async () => {
-    expect(currentBalance({ ...ledger, balances: [] }, '2026-11-04', rates).balance).toEqual(money(50));
+    expect(currentBalance({ ...ledger, balances: [] }, '2026-11-04', rates).balance).toEqual(money(0));
+    expect(currentBalance({ ...ledger, balances: [] }, '2026-11-05', rates).balance).toEqual(money(100));
     const usd = { ...ledger, balances: [{ id: 'u', date: '2026-11-20', amount: money(110, 'USD') }] };
     const b = await currentBalanceWithRates(usd, '2026-11-29', { getRates: async (d) => rates(d) });
     expect(b.balance).toEqual(money(100));
@@ -215,8 +219,8 @@ describe('actual pay from the payslip', () => {
   const t = table('2026-12-05', { USD: 1.25 });
   const ledger: Ledger = {
     workplaces: [
-      { id: 'a', name: 'Restaurant A', hourlyRate: money(10) },
-      { id: 'b', name: 'Restaurant B', hourlyRate: money(12) },
+      { id: 'a', name: 'Restaurant A', hourlyRate: money(10), payDay: 0 },
+      { id: 'b', name: 'Restaurant B', hourlyRate: money(12), payDay: 0 },
     ],
     shifts: [
       shift({ workplaceId: 'a', hours: 8, cardTips: money(20) }),
