@@ -130,10 +130,55 @@ export function MonthView({
           <span className="muted small">{isCurrent ? 'Balance now' : month < todayIso().slice(0, 7) ? 'End of month' : 'Balance'}</span>
           <strong className="big">{fmt(balance?.balance)}</strong>
           <span className="muted small">
-            {s && s.expectedPay.amountMinor > 0 ? `+ ${fmt(s.expectedPay)} pay expected` : balance?.from ? 'tap to correct' : 'no balance entered yet'}
+            {balance?.from && balance.from.date !== openingDate(month) && inMonth(balance.from.date, month)
+              ? `from the balance set on ${formatDate(balance.from.date)}`
+              : s && s.expectedPay.amountMinor > 0
+                ? `+ ${fmt(s.expectedPay)} pay expected`
+                : balance?.from
+                  ? 'tap to correct'
+                  : 'no balance entered yet'}
           </span>
         </button>
       </section>
+
+      {balance && (
+        <details className="card breakdown">
+          <summary>How the balance adds up</summary>
+          <dl className="lines">
+            <dt>
+              {balance.from
+                ? balance.from.date === openingDate(month)
+                  ? 'Start of month'
+                  : `Balance you set on ${formatDate(balance.from.date)}`
+                : 'No balance set yet'}
+            </dt>
+            <dd>{fmt(balance.starting)}</dd>
+            <dt>+ Tips</dt>
+            <dd>{fmt(balance.tipsSince)}</dd>
+            <dt>+ Hourly pay that came</dt>
+            <dd>{fmt(balance.payReceivedSince)}</dd>
+            <dt>+ Other income</dt>
+            <dd>{fmt(balance.otherIncomeSince)}</dd>
+            <dt>− Expenses</dt>
+            <dd>{fmt(balance.expensesSince)}</dd>
+            <dt className="total">= {isCurrent ? 'Balance now' : 'Balance'}</dt>
+            <dd className="total">{fmt(balance.balance)}</dd>
+          </dl>
+          <p className="muted small" style={{ marginTop: 8 }}>
+            Counts entries after {balance.from ? formatDate(balance.from.date) : 'the start'} up to {formatDate(balance.asOf)}. Hourly pay is added only
+            when you tap Came and enter the exact amount
+            {s && s.expectedPay.amountMinor > 0 ? ` (${fmt(s.expectedPay)} not came yet)` : ''}.
+            {balance.from && balance.from.date !== openingDate(month) && inMonth(balance.from.date, month) && (
+              <>
+                {' '}
+                <button className="link-btn small" onClick={() => onEdit({ kind: 'balance', entry: balance.from })}>
+                  Edit or delete the balance from {formatDate(balance.from.date)}
+                </button>
+              </>
+            )}
+          </p>
+        </details>
+      )}
 
       <section className="totals">
         <div className="card">
@@ -197,8 +242,10 @@ export function MonthView({
                       </span>
                       <span className="place-total">{fmt(w.total)}</span>
                       <span className="place-pay small">
-                        {w.payFor !== month && <span className="muted">{monthName(w.payFor, false)} hours: </span>}
-                        {w.actualPay ? (
+                        {(w.actualPay || w.estimatedPay.amountMinor > 0) && w.payFor !== month && (
+                          <span className="muted">{monthName(w.payFor, false)} hours: </span>
+                        )}
+                        {!w.actualPay && w.estimatedPay.amountMinor === 0 ? null : w.actualPay ? (
                           <>
                             <span className="muted">Pay: est. {fmt(w.estimatedPay)} → came {fmt(w.actualPay)}</span>
                             <span className={w.difference!.amountMinor < 0 ? 'neg' : 'pos'}>
@@ -217,7 +264,7 @@ export function MonthView({
                         )}
                         {w.laterPay && (
                           <span className="muted">
-                            <br />
+                            {(w.actualPay || w.estimatedPay.amountMinor > 0) && <br />}
                             This month's {w.hours} h: est. {fmt(w.laterPay)}, expected ~{formatDate(w.laterPayDate!)}
                           </span>
                         )}

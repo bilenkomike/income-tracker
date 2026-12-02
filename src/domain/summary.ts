@@ -156,7 +156,7 @@ export function monthlySummary(
       w.received = true;
       w.actualPay = { amountMinor: (w.actualPay?.amountMinor ?? 0) + v, currency };
       w.receivedDate = p.date;
-    } else if (!p.inBalance) {
+    } else {
       expected += v;
     }
   }

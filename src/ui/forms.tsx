@@ -10,6 +10,7 @@ import {
   expectedPayDate,
   openingDate,
   paysNextMonth,
+  DEFAULT_PAY_DAY,
   shiftMonth,
   type ActualPay,
   type BalanceSnapshot,
@@ -604,7 +605,7 @@ function WorkplaceForm({ entry, onDone }: { entry?: Workplace; onDone: () => voi
   const rate = useMoneyState(entry?.hourlyRate);
   const [archived, setArchived] = useState(entry?.archived ?? false);
   const [nextMonth, setNextMonth] = useState(entry ? paysNextMonth(entry) : true);
-  const [payDay, setPayDay] = useState(String(entry?.payDay ?? 10));
+  const [payDay, setPayDay] = useState(String(entry?.payDay || DEFAULT_PAY_DAY));
   const [error, setError] = useState<string>();
   const save = async () => {
     const r = parseAmount(rate.amount);
@@ -617,7 +618,7 @@ function WorkplaceForm({ entry, onDone }: { entry?: Workplace; onDone: () => voi
       name: name.trim(),
       hourlyRate: money(r, rate.currency),
       archived,
-      payDay: nextMonth ? day : undefined,
+      payDay: nextMonth ? day : 0,
     });
     onDone();
   };

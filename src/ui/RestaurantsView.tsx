@@ -1,4 +1,4 @@
-import { formatMoney, type Ledger } from '../domain';
+import { DEFAULT_PAY_DAY, formatMoney, type Ledger } from '../domain';
 import type { Editing } from './forms';
 
 export function RestaurantsView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Editing) => void }) {
@@ -26,7 +26,7 @@ export function RestaurantsView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e
                       {p.archived && <span className="muted small"> (archived)</span>}
                     </span>
                     <span className="muted small">
-                      {count} shifts · {p.payDay ? `paid ~day ${p.payDay} of next month` : 'pay counted on shift days'}
+                      {count} shifts · {p.payDay === 0 ? 'pay counted in the same month' : `paid ~day ${p.payDay ?? DEFAULT_PAY_DAY} of next month`}
                     </span>
                   </span>
                   <span>{formatMoney(p.hourlyRate)}/h</span>

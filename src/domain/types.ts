@@ -25,7 +25,8 @@ export interface Workplace {
   archived?: boolean;
   /**
    * Day of the month the hourly pay usually arrives, in the month after the work (e.g. 10 = around the 10th
-   * of next month). Left empty, the pay counts on the shift days, as before. Tips always count on the shift day.
+   * of next month). Not set means the default, day 10. 0 means the pay counts in the same month as the work.
+   * Tips always count on the shift day.
    */
   payDay?: number;
 }
