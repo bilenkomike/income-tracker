@@ -173,3 +173,6 @@ p { margin: 0 0 10px; }
 .breakdown summary { cursor: pointer; font-weight: 600; margin-bottom: 4px; }
 .breakdown[open] summary { margin-bottom: 10px; }
 .breakdown .lines dt.total, .breakdown .lines dd.total { font-weight: 700; border-top: 1px solid var(--border); padding-top: 6px; }
+.grow { flex: 1; }
+.entry.static { cursor: default; }
+.history-month .section-title { margin-top: 4px; }

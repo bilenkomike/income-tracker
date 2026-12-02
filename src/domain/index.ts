@@ -7,3 +7,4 @@ export * from './balance';
 export * from './timer';
 export * from './dates';
 export * from './pay';
+export * from './history';

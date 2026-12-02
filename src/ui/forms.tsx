@@ -30,7 +30,7 @@ import { formatDate, monthName } from './hooks';
 import { amountText, hoursBetween, parseAmount } from './parse';
 
 export type Editing =
-  | { kind: 'shift'; entry?: Shift }
+  | { kind: 'shift'; entry?: Shift; workplaceId?: string }
   | { kind: 'income'; entry?: IncomeEntry }
   | { kind: 'expense'; entry?: Expense }
   | { kind: 'balance'; entry?: BalanceSnapshot; openingMonth?: string }
@@ -91,7 +91,7 @@ export function EditorSheet({
           </div>
         )}
         {editing.kind === 'shift' && (
-          <ShiftForm key={editing.entry?.id ?? 'new'} entry={editing.entry} ledger={ledger} onDone={onClose} onAddWorkplace={() => onEdit({ kind: 'workplace' })} />
+          <ShiftForm key={editing.entry?.id ?? 'new'} entry={editing.entry} workplaceId={editing.workplaceId} ledger={ledger} onDone={onClose} onAddWorkplace={() => onEdit({ kind: 'workplace' })} />
         )}
         {editing.kind === 'income' && (
           <EntryForm key={editing.entry?.id ?? 'new'} kind="income" entry={editing.entry} ledger={ledger} onDone={onClose} onEdit={onEdit} />
@@ -162,11 +162,13 @@ function useMoneyState(initial?: { amountMinor: number; currency: string }) {
 
 function ShiftForm({
   entry,
+  workplaceId: presetPlace,
   ledger,
   onDone,
   onAddWorkplace,
 }: {
   entry?: Shift;
+  workplaceId?: string;
   ledger: Ledger;
   onDone: () => void;
   onAddWorkplace: () => void;
@@ -174,7 +176,7 @@ function ShiftForm({
   const places = ledger.workplaces.filter((w) => !w.archived || w.id === entry?.workplaceId);
   const lastShift = [...ledger.shifts].sort((a, b) => b.date.localeCompare(a.date))[0];
   const initialPlace =
-    entry?.workplaceId ?? places.find((p) => p.id === lastShift?.workplaceId)?.id ?? places[0]?.id ?? '';
+    entry?.workplaceId ?? places.find((p) => p.id === presetPlace)?.id ?? places.find((p) => p.id === lastShift?.workplaceId)?.id ?? places[0]?.id ?? '';
   const [workplaceId, setWorkplaceId] = useState(initialPlace);
   const [date, setDate] = useState(entry?.date ?? todayIso());
   const [hours, setHours] = useState(entry ? String(entry.hours) : '');
