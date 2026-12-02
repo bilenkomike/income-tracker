@@ -1,7 +1,7 @@
 import { convert } from './convert';
 import { DEFAULT_CURRENCY } from './money';
 import type { RateProvider } from './rates';
-import { shiftPay } from './summary';
+import { payItems } from './pay';
 import type { BalanceSnapshot, CurrencyCode, IsoDate, Ledger, Money, RateTable } from './types';
 
 export interface CurrentBalance {
@@ -26,15 +26,19 @@ export function latestSnapshot(ledger: Ledger, asOf: IsoDate): BalanceSnapshot |
 /** Every money amount after the snapshot date up to `asOf`, tagged as in or out. */
 function flowsAfter(ledger: Ledger, after: IsoDate | undefined, asOf: IsoDate) {
   const inRange = (d: IsoDate) => (after === undefined || d > after) && d <= asOf;
-  const flows: { date: IsoDate; amount: Money; sign: 1 | -1 }[] = [];
+  const flows: { date: IsoDate; rateDate: IsoDate; amount: Money; sign: 1 | -1 }[] = [];
+  const add = (date: IsoDate, amount: Money, sign: 1 | -1, rateDate = date) => {
+    if (inRange(date)) flows.push({ date, rateDate, amount, sign });
+  };
   for (const s of ledger.shifts) {
-    if (!inRange(s.date)) continue;
-    flows.push({ date: s.date, amount: shiftPay(s), sign: 1 });
-    flows.push({ date: s.date, amount: s.cardTips, sign: 1 });
-    flows.push({ date: s.date, amount: s.cashTips, sign: 1 });
+    add(s.date, s.cardTips, 1);
+    add(s.date, s.cashTips, 1);
   }
-  for (const i of ledger.income) if (inRange(i.date)) flows.push({ date: i.date, amount: i.amount, sign: 1 });
-  for (const e of ledger.expenses) if (inRange(e.date)) flows.push({ date: e.date, amount: e.amount, sign: -1 });
+  // Hourly pay: the real amount on the day it came, or the estimate on the shift day for restaurants that pay
+  // on the shift days. Pay expected next month is not money you have yet, so it waits until it comes.
+  for (const p of payItems(ledger)) if (p.inBalance) add(p.date, p.amount, 1, p.rateDate);
+  for (const i of ledger.income) add(i.date, i.amount, 1);
+  for (const e of ledger.expenses) add(e.date, e.amount, -1);
   return flows;
 }
 
@@ -55,8 +59,8 @@ export function currentBalance(
   let inc = 0;
   let out = 0;
   for (const f of flowsAfter(ledger, from?.date, asOf)) {
-    if (f.sign > 0) inc += to(f.amount, f.date);
-    else out += to(f.amount, f.date);
+    if (f.sign > 0) inc += to(f.amount, f.rateDate);
+    else out += to(f.amount, f.rateDate);
   }
   const m = (amountMinor: number): Money => ({ amountMinor, currency });
   return {
@@ -76,7 +80,7 @@ export async function currentBalanceWithRates(
   currency: CurrencyCode = DEFAULT_CURRENCY,
 ): Promise<CurrentBalance> {
   const from = latestSnapshot(ledger, asOf);
-  const amounts = flowsAfter(ledger, from?.date, asOf).map((f) => ({ date: f.date, amount: f.amount }));
+  const amounts = flowsAfter(ledger, from?.date, asOf).map((f) => ({ date: f.rateDate, amount: f.amount }));
   if (from) amounts.push({ date: from.date, amount: from.amount });
   const dates = new Set(amounts.filter((a) => a.amount.currency !== currency).map((a) => a.date));
   const tables = new Map<IsoDate, RateTable>();

@@ -7,8 +7,14 @@ import {
   toMajor,
   todayIso,
   localTime,
+  expectedPayDate,
+  openingDate,
+  paysNextMonth,
+  shiftMonth,
   type ActualPay,
   type BalanceSnapshot,
+  type Category,
+  type CategoryKind,
   type Money,
   type Expense,
   type IncomeEntry,
@@ -17,18 +23,20 @@ import {
   type Workplace,
 } from '../domain';
 import { db, newId } from '../data/db';
-import { DEFAULT_EXPENSE_CATEGORIES } from './currencies';
+import { addCategory, deleteCategory, renameCategory, sortCategories, usageCount } from '../data/categories';
 import { Field, MoneyField } from './fields';
+import { formatDate, monthName } from './hooks';
 import { amountText, hoursBetween, parseAmount } from './parse';
 
 export type Editing =
   | { kind: 'shift'; entry?: Shift }
   | { kind: 'income'; entry?: IncomeEntry }
   | { kind: 'expense'; entry?: Expense }
-  | { kind: 'balance'; entry?: BalanceSnapshot }
+  | { kind: 'balance'; entry?: BalanceSnapshot; openingMonth?: string }
   | { kind: 'workplace'; entry?: Workplace }
   | { kind: 'tips'; entry: Shift }
-  | { kind: 'actualPay'; workplaceId: string; month: string; estimate?: Money; entry?: ActualPay };
+  | { kind: 'actualPay'; workplaceId: string; month: string; estimate?: Money; entry?: ActualPay }
+  | { kind: 'category'; categoryKind: CategoryKind; entry?: Category };
 
 const TITLES: Record<Editing['kind'], string> = {
   shift: 'Shift',
@@ -37,7 +45,8 @@ const TITLES: Record<Editing['kind'], string> = {
   balance: 'Balance',
   workplace: 'Restaurant',
   tips: 'Tips',
-  actualPay: 'Actual pay',
+  actualPay: 'Pay came',
+  category: 'Category',
 };
 
 export function EditorSheet({
@@ -60,8 +69,12 @@ export function EditorSheet({
             {editing.kind === 'tips'
               ? 'Add tips'
               : editing.kind === 'actualPay'
-                ? 'Actual pay'
-                : `${isNew ? 'New' : 'Edit'} ${TITLES[editing.kind].toLowerCase()}`}
+                ? 'Pay came'
+                : editing.kind === 'balance' && editing.openingMonth
+                  ? 'Opening balance'
+                  : editing.kind === 'category'
+                    ? `${isNew ? 'New' : 'Edit'} ${editing.categoryKind} category`
+                    : `${isNew ? 'New' : 'Edit'} ${TITLES[editing.kind].toLowerCase()}`}
           </h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             ✕
@@ -79,11 +92,18 @@ export function EditorSheet({
         {editing.kind === 'shift' && (
           <ShiftForm key={editing.entry?.id ?? 'new'} entry={editing.entry} ledger={ledger} onDone={onClose} onAddWorkplace={() => onEdit({ kind: 'workplace' })} />
         )}
-        {editing.kind === 'income' && <IncomeForm key={editing.entry?.id ?? 'new'} entry={editing.entry} onDone={onClose} />}
-        {editing.kind === 'expense' && (
-          <ExpenseForm key={editing.entry?.id ?? 'new'} entry={editing.entry} ledger={ledger} onDone={onClose} />
+        {editing.kind === 'income' && (
+          <EntryForm key={editing.entry?.id ?? 'new'} kind="income" entry={editing.entry} ledger={ledger} onDone={onClose} onEdit={onEdit} />
         )}
-        {editing.kind === 'balance' && <BalanceForm key={editing.entry?.id ?? 'new'} entry={editing.entry} onDone={onClose} />}
+        {editing.kind === 'expense' && (
+          <EntryForm key={editing.entry?.id ?? 'new'} kind="expense" entry={editing.entry} ledger={ledger} onDone={onClose} onEdit={onEdit} />
+        )}
+        {editing.kind === 'balance' && (
+          <BalanceForm key={editing.entry?.id ?? editing.openingMonth ?? 'new'} entry={editing.entry} openingMonth={editing.openingMonth} onDone={onClose} />
+        )}
+        {editing.kind === 'category' && (
+          <CategoryForm key={editing.entry?.id ?? 'new'} kind={editing.categoryKind} entry={editing.entry} ledger={ledger} onDone={onClose} />
+        )}
         {editing.kind === 'tips' && (
           <TipsForm key={editing.entry.id} entry={editing.entry} ledger={ledger} onDone={onClose} onEditShift={() => onEdit({ kind: 'shift', entry: editing.entry })} />
         )}
@@ -318,7 +338,10 @@ function TipsForm({ entry, ledger, onDone, onEditShift }: { entry: Shift; ledger
   );
 }
 
-/** The real hourly pay for a restaurant and month, from the payslip, compared with the estimate. */
+/**
+ * "Pay came": the exact hourly pay a restaurant paid for a month of work. It replaces the estimate in the totals
+ * and is added to the balance on the day it came.
+ */
 function ActualPayForm({
   editing,
   ledger,
@@ -328,15 +351,22 @@ function ActualPayForm({
   ledger: Ledger;
   onDone: () => void;
 }) {
-  const { workplaceId, month, estimate } = editing;
+  const { workplaceId, month } = editing;
   const existing = editing.entry ?? (ledger.actualPay ?? []).find((a) => a.workplaceId === workplaceId && a.month === month);
-  const m = useMoneyState(existing?.amount ?? (estimate ? { amountMinor: 0, currency: estimate.currency } : undefined));
+  const workplace = ledger.workplaces.find((w) => w.id === workplaceId);
+  const shifts = ledger.shifts.filter((s) => s.workplaceId === workplaceId && s.date.startsWith(`${month}-`));
+  const estimate =
+    editing.estimate ??
+    (shifts.length > 0 && shifts.every((s) => s.hourlyRate.currency === shifts[0].hourlyRate.currency)
+      ? { amountMinor: shifts.reduce((n, s) => n + shiftPay(s).amountMinor, 0), currency: shifts[0].hourlyRate.currency }
+      : undefined);
+  const hours = Math.round(shifts.reduce((n, s) => n + s.hours, 0) * 100) / 100;
+  const m = useMoneyState(existing?.amount ?? (estimate ? { amountMinor: 0, currency: estimate.currency } : workplace?.hourlyRate && { amountMinor: 0, currency: workplace.hourlyRate.currency }));
   const [date, setDate] = useState(existing?.date ?? todayIso());
   const [note, setNote] = useState(existing?.note ?? '');
   const [error, setError] = useState<string>();
-  const place = ledger.workplaces.find((w) => w.id === workplaceId)?.name ?? 'Restaurant';
-  const [y, mo] = month.split('-').map(Number);
-  const monthName = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }).format(new Date(y, mo - 1, 1));
+  const place = workplace?.name ?? 'Restaurant';
+  const expected = expectedPayDate(workplace, month);
 
   const a = parseAmount(m.amount);
   const diff =
@@ -345,8 +375,8 @@ function ActualPayForm({
       : undefined;
 
   const save = async () => {
-    if (!(a > 0)) return setError('Enter the amount from your payslip.');
-    if (!date) return setError('Pick the pay date.');
+    if (!(a > 0)) return setError('Enter the exact amount you got.');
+    if (!date) return setError('Pick the day it came.');
     await db.actualPay.put({
       id: existing?.id ?? newId(),
       workplaceId,
@@ -365,8 +395,10 @@ function ActualPayForm({
       onDelete={existing ? async () => (await db.actualPay.delete(existing.id), onDone()) : undefined}
     >
       <p className="muted">
-        What <strong>{place}</strong> actually paid for your hours in <strong>{monthName}</strong>, without tips. It replaces the
-        estimate in that month's totals.
+        The exact hourly pay <strong>{place}</strong> paid for your {hours > 0 ? `${hours} h ` : ''}in <strong>{monthName(month)}</strong>,
+        without tips. It replaces the estimate{paysNextMonth(workplace) ? ` in ${monthName(shiftMonth(month, 1))}` : ''} and goes into your
+        balance on the day it came.
+        {expected && !existing && <> Expected around {formatDate(expected)}.</>}
       </p>
       {estimate && (
         <div className="card compare">
@@ -378,10 +410,15 @@ function ActualPayForm({
               {diff !== 0 && estimate.amountMinor > 0 && ` (${diff > 0 ? '+' : ''}${((diff / estimate.amountMinor) * 100).toFixed(1)}%)`}
             </span>
           )}
+          {!m.amount && (
+            <button type="button" className="link-btn small" onClick={() => m.setAmount(amountText(toMajor(estimate)))}>
+              It was exactly the estimate
+            </button>
+          )}
         </div>
       )}
-      <MoneyField label="Actual pay" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
-      <Field label="Paid on">
+      <MoneyField label="Amount that came" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
+      <Field label="Came on">
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </Field>
       <Field label="Note">
@@ -391,105 +428,170 @@ function ActualPayForm({
   );
 }
 
-function IncomeForm({ entry, onDone }: { entry?: IncomeEntry; onDone: () => void }) {
-  const m = useMoneyState(entry?.amount);
-  const [date, setDate] = useState(entry?.date ?? todayIso());
-  const [description, setDescription] = useState(entry?.description ?? '');
-  const [error, setError] = useState<string>();
-  const save = async () => {
-    const a = parseAmount(m.amount);
-    if (!(a > 0)) return setError('Enter an amount above 0.');
-    if (!date) return setError('Pick a date.');
-    await db.income.put({
-      id: entry?.id ?? newId(),
-      date,
-      amount: money(a, m.currency),
-      description: description.trim() || undefined,
-    });
-    onDone();
-  };
-  return (
-    <FormShell onSubmit={save} error={error} onDelete={entry ? async () => (await db.income.delete(entry.id), onDone()) : undefined}>
-      <MoneyField label="Amount" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
-      <Field label="Date">
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </Field>
-      <Field label="Description">
-        <input value={description} placeholder="Salary, freelance, gift..." onChange={(e) => setDescription(e.target.value)} />
-      </Field>
-    </FormShell>
-  );
-}
-
-function ExpenseForm({ entry, ledger, onDone }: { entry?: Expense; ledger: Ledger; onDone: () => void }) {
+/** Income or expense: amount, date, category (from your list, or type a new one) and description. */
+function EntryForm({
+  kind,
+  entry,
+  ledger,
+  onDone,
+  onEdit,
+}: {
+  kind: CategoryKind;
+  entry?: IncomeEntry | Expense;
+  ledger: Ledger;
+  onDone: () => void;
+  onEdit: (e: Editing) => void;
+}) {
   const m = useMoneyState(entry?.amount);
   const [date, setDate] = useState(entry?.date ?? todayIso());
   const [category, setCategory] = useState(entry?.category ?? '');
   const [description, setDescription] = useState(entry?.description ?? '');
   const [error, setError] = useState<string>();
-  const categories = [...new Set([...ledger.expenses.map((e) => e.category), ...DEFAULT_EXPENSE_CATEGORIES])];
+  const categories = sortCategories((ledger.categories ?? []).filter((c) => c.kind === kind)).map((c) => c.name);
+  const table = kind === 'income' ? db.income : db.expenses;
+
   const save = async () => {
     const a = parseAmount(m.amount);
     if (!(a > 0)) return setError('Enter an amount above 0.');
     if (!date) return setError('Pick a date.');
-    await db.expenses.put({
-      id: entry?.id ?? newId(),
-      date,
-      amount: money(a, m.currency),
-      category: category.trim() || 'Other',
-      description: description.trim() || undefined,
-    });
+    const cat = category.trim() || 'Other';
+    // A name typed in that is not on the list yet becomes a category.
+    if (!categories.some((c) => c.toLowerCase() === cat.toLowerCase())) {
+      await addCategory(kind, cat).catch(() => undefined);
+    }
+    const id = entry?.id ?? newId();
+    const row = { id, date, amount: money(a, m.currency), category: cat, description: description.trim() || undefined };
+    if (kind === 'income') await db.income.put(row);
+    else await db.expenses.put(row);
     onDone();
   };
+  const listId = `${kind}-categories`;
   return (
-    <FormShell onSubmit={save} error={error} onDelete={entry ? async () => (await db.expenses.delete(entry.id), onDone()) : undefined}>
+    <FormShell onSubmit={save} error={error} onDelete={entry ? async () => (await table.delete(entry.id), onDone()) : undefined}>
       <MoneyField label="Amount" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
       <Field label="Date">
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </Field>
       <Field label="Category">
-        <input list="expense-categories" value={category} placeholder="Groceries" onChange={(e) => setCategory(e.target.value)} />
-        <datalist id="expense-categories">
+        <input list={listId} value={category} placeholder={kind === 'income' ? 'Salary' : 'Groceries'} onChange={(e) => setCategory(e.target.value)} />
+        <datalist id={listId}>
           {categories.map((c) => (
             <option key={c} value={c} />
           ))}
         </datalist>
       </Field>
       <div className="chips">
-        {categories.slice(0, 8).map((c) => (
+        {categories.map((c) => (
           <button type="button" key={c} className={c === category ? 'chip active' : 'chip'} onClick={() => setCategory(c)}>
             {c}
           </button>
         ))}
+        <button type="button" className="chip ghost" onClick={() => onEdit({ kind: 'category', categoryKind: kind })}>
+          + New
+        </button>
       </div>
       <Field label="Description">
-        <input value={description} placeholder="Optional" onChange={(e) => setDescription(e.target.value)} />
+        <input
+          value={description}
+          placeholder="Optional"
+          onChange={(e) => setDescription(e.target.value)}
+        />
       </Field>
     </FormShell>
   );
 }
 
-function BalanceForm({ entry, onDone }: { entry?: BalanceSnapshot; onDone: () => void }) {
+function CategoryForm({ kind, entry, ledger, onDone }: { kind: CategoryKind; entry?: Category; ledger: Ledger; onDone: () => void }) {
+  const [name, setName] = useState(entry?.name ?? '');
+  const [error, setError] = useState<string>();
+  const used = entry ? usageCount(ledger, entry) : 0;
+  const save = async () => {
+    try {
+      if (entry) await renameCategory(entry, name);
+      else await addCategory(kind, name);
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save.');
+    }
+  };
+  const canDelete = entry && entry.name !== 'Other';
+  return (
+    <form className="form" onSubmit={(e) => (e.preventDefault(), save())} noValidate>
+      <Field
+        label="Name"
+        hint={entry ? `${used} ${used === 1 ? 'entry uses' : 'entries use'} it. Renaming updates them too; a name that already exists merges the two.` : undefined}
+      >
+        <input value={name} autoFocus placeholder={kind === 'income' ? 'Bonus' : 'Coffee'} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      {error && <p className="form-error">{error}</p>}
+      <div className="form-actions">
+        {canDelete && (
+          <button
+            type="button"
+            className="btn danger"
+            onClick={async () => {
+              const msg = used > 0 ? `Delete “${entry.name}”? Its ${used} ${used === 1 ? 'entry moves' : 'entries move'} to “Other”.` : `Delete “${entry.name}”?`;
+              if (window.confirm(msg)) {
+                await deleteCategory(entry);
+                onDone();
+              }
+            }}
+          >
+            Delete
+          </button>
+        )}
+        <button type="submit" className="btn primary">
+          Save
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function BalanceForm({ entry, openingMonth, onDone }: { entry?: BalanceSnapshot; openingMonth?: string; onDone: () => void }) {
   const m = useMoneyState(entry?.amount);
+  const [month, setMonth] = useState(openingMonth);
   const [date, setDate] = useState(entry?.date ?? todayIso());
   const [note, setNote] = useState(entry?.note ?? '');
   const [error, setError] = useState<string>();
   const save = async () => {
     const a = parseAmount(m.amount);
     if (Number.isNaN(a)) return setError('Enter a number.');
-    if (!date) return setError('Pick a date.');
-    await db.balances.put({ id: entry?.id ?? newId(), date, amount: money(a, m.currency), note: note.trim() || undefined });
+    const d = month ? openingDate(month) : date;
+    if (!d) return setError('Pick a date.');
+    await db.balances.put({
+      id: entry?.id ?? newId(),
+      date: d,
+      amount: money(a, m.currency),
+      note: note.trim() || (month ? `Opening balance ${monthName(month)}` : undefined),
+    });
     onDone();
   };
   return (
     <FormShell onSubmit={save} error={error} onDelete={entry ? async () => (await db.balances.delete(entry.id), onDone()) : undefined}>
-      <p className="muted">
-        How much money you have in total at the end of this day. Income and expenses after this date are added to it.
-      </p>
-      <MoneyField label="Balance" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
-      <Field label="Date">
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </Field>
+      {month ? (
+        <p className="muted">
+          All the money you had when <strong>{monthName(month)}</strong> started, before any income or expenses that month. You can
+          enter it any time; everything dated from the 1st on is added to it.
+        </p>
+      ) : (
+        <p className="muted">
+          How much money you have in total at the end of this day. Income and expenses after this date are added to it.
+        </p>
+      )}
+      <MoneyField label={month ? 'Opening balance' : 'Balance'} amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
+      {month ? (
+        <Field label="Month">
+          <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+        </Field>
+      ) : (
+        <Field label="Date">
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+      )}
+      <button type="button" className="link-btn small" onClick={() => setMonth(month ? undefined : todayIso().slice(0, 7))}>
+        {month ? 'Enter a balance for a specific day instead' : 'Enter the opening balance of a month instead'}
+      </button>
       <Field label="Note">
         <input value={note} placeholder="Optional" onChange={(e) => setNote(e.target.value)} />
       </Field>
@@ -501,12 +603,22 @@ function WorkplaceForm({ entry, onDone }: { entry?: Workplace; onDone: () => voi
   const [name, setName] = useState(entry?.name ?? '');
   const rate = useMoneyState(entry?.hourlyRate);
   const [archived, setArchived] = useState(entry?.archived ?? false);
+  const [nextMonth, setNextMonth] = useState(entry ? paysNextMonth(entry) : true);
+  const [payDay, setPayDay] = useState(String(entry?.payDay ?? 10));
   const [error, setError] = useState<string>();
   const save = async () => {
     const r = parseAmount(rate.amount);
+    const day = Number(payDay);
     if (!name.trim()) return setError('Give the restaurant a name.');
     if (Number.isNaN(r) || r < 0) return setError('Enter the hourly rate.');
-    await db.workplaces.put({ id: entry?.id ?? newId(), name: name.trim(), hourlyRate: money(r, rate.currency), archived });
+    if (nextMonth && !(Number.isInteger(day) && day >= 1 && day <= 31)) return setError('Pay day must be a day of the month, 1 to 31.');
+    await db.workplaces.put({
+      id: entry?.id ?? newId(),
+      name: name.trim(),
+      hourlyRate: money(r, rate.currency),
+      archived,
+      payDay: nextMonth ? day : undefined,
+    });
     onDone();
   };
   return (
@@ -522,6 +634,20 @@ function WorkplaceForm({ entry, onDone }: { entry?: Workplace; onDone: () => voi
         onCurrency={rate.setCurrency}
         hint="Used for new shifts. Changing it does not change shifts you already saved."
       />
+      <Field label="Hourly pay comes">
+        <select value={nextMonth ? 'next' : 'same'} onChange={(e) => setNextMonth(e.target.value === 'next')}>
+          <option value="next">Next month, on a pay day</option>
+          <option value="same">Same month (count it on the shift days)</option>
+        </select>
+      </Field>
+      {nextMonth && (
+        <Field
+          label="Pay day (approximate day of next month)"
+          hint="Hours worked in November count as income around this day in December. When the money comes, tap Came and enter the exact amount. Tips always count on the shift day."
+        >
+          <input inputMode="numeric" value={payDay} onChange={(e) => setPayDay(e.target.value.replace(/\D/g, '').slice(0, 2))} />
+        </Field>
+      )}
       {entry && (
         <label className="check">
           <input type="checkbox" checked={archived} onChange={(e) => setArchived(e.target.checked)} />

@@ -145,3 +145,28 @@ p { margin: 0 0 10px; }
 .compare { display: flex; flex-direction: column; gap: 2px; }
 .nudge { display: flex; flex-direction: column; gap: 8px; background: var(--banner); border-color: transparent; }
 .nudge .chips { margin: 0; }
+
+/* Pay that comes next month */
+.expected h3 { margin-bottom: 4px; }
+.expected-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.came-btn { min-height: 40px; padding: 8px 18px; }
+.chip.ghost { border-style: dashed; color: var(--accent); }
+.balance-split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.balance-split .card { display: flex; flex-direction: column; gap: 2px; text-align: left; cursor: pointer; min-width: 0; }
+.balance-split strong { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.balance-split .big { font-size: 1.45rem; }
+.tag { display: inline-block; font-size: 0.72rem; padding: 0 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); vertical-align: 1px; margin-left: 4px; }
+.tag.ok { color: var(--pos); border-color: currentColor; }
+.cat-list { list-style: none; margin: 0; padding: 0; }
+.cat-list li + li { border-top: 1px solid var(--border); }
+.cat-list button { display: flex; justify-content: space-between; width: 100%; padding: 10px 0; background: none; border: 0; text-align: left; cursor: pointer; }
+.cat-head { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
+.cat-head h4 { margin: 0; }
+.report .lines dt.sub, .report .lines dd.sub { padding-left: 12px; color: var(--muted); font-size: 0.9rem; }
+.report .lines dt.total, .report .lines dd.total { font-weight: 700; border-top: 1px solid var(--border); padding-top: 6px; }
+.report-actions { display: flex; gap: 8px; }
+@media print {
+  .tabbar, .fab, .report-actions, .month-head .icon-btn { display: none !important; }
+  .app { padding: 0; }
+  .card { break-inside: avoid; }
+}

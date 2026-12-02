@@ -1,34 +1,57 @@
 import { convert } from './convert';
+import { inMonth, shiftMonth } from './dates';
 import { DEFAULT_CURRENCY, zero } from './money';
+import { expectedPayDate, paysNextMonth, payItems, shiftPay } from './pay';
 import type { RateProvider } from './rates';
-import type { CurrencyCode, IsoDate, IsoMonth, Ledger, Money, RateTable, Shift } from './types';
+import type { CurrencyCode, IsoDate, IsoMonth, Ledger, Money, RateTable } from './types';
 
 export interface WorkplaceTotals {
   workplaceId: string;
   name: string;
+  /** Shifts worked this month. */
   shifts: number;
   hours: number;
-  /** Hourly pay used in the totals: the actual pay when entered, otherwise the estimate. */
-  pay: Money;
-  /** Hours x rate from the shifts. */
-  estimatedPay: Money;
-  /** From the payslip, when entered. */
-  actualPay?: Money;
-  /** actualPay - estimatedPay, when the actual pay is entered. */
-  difference?: Money;
+  /** Tips from this month's shifts (tips always count on the shift day). */
   cardTips: Money;
   cashTips: Money;
+  /** Hourly pay counted this month: what came where entered, otherwise the estimate. */
+  pay: Money;
+  /** The work month the counted pay is for: this month, or last month for restaurants that pay next month. */
+  payFor: IsoMonth;
+  /** Restaurants that pay next month: when the counted pay is expected. */
+  expectedDate?: IsoDate;
+  /** True when the real amount was entered ("came"). */
+  received: boolean;
+  /** When the real amount came. */
+  receivedDate?: IsoDate;
+  /** Hours x rate for the `payFor` month. */
+  estimatedPay: Money;
+  /** The real amount, when entered. */
+  actualPay?: Money;
+  /** actualPay - estimatedPay, when the real amount is entered. */
+  difference?: Money;
+  /** Restaurants that pay next month: estimate for this month's hours, counted next month. */
+  laterPay?: Money;
+  laterPayDate?: IsoDate;
+  /** pay + tips */
   total: Money;
 }
 
 export interface MonthlySummary {
   month: IsoMonth;
   currency: CurrencyCode;
+  /** Hours worked this month. */
   hours: number;
-  /** Hourly pay in the totals: actual pay where entered, the estimate elsewhere. */
+  /** Hourly pay counted this month: real amounts where entered, estimates elsewhere. */
   shiftPay: Money;
-  /** Hourly pay from hours x rate only. */
+  /** Hours x rate for the pay counted this month. */
   estimatedShiftPay: Money;
+  /** Part of shiftPay that came (real amounts). */
+  receivedPay: Money;
+  /** Part of shiftPay still expected from restaurants that pay next month. */
+  expectedPay: Money;
+  /** Estimate for this month's hours that counts next month. */
+  laterPay: Money;
   cardTips: Money;
   cashTips: Money;
   otherIncome: Money;
@@ -38,18 +61,7 @@ export interface MonthlySummary {
   net: Money;
   byWorkplace: WorkplaceTotals[];
   expensesByCategory: Record<string, Money>;
-}
-
-export function inMonth(date: IsoDate, month: IsoMonth): boolean {
-  return date.startsWith(`${month}-`);
-}
-
-/** Pay for one shift in the shift's own currency: hours x hourly rate, rounded to the cent. */
-export function shiftPay(shift: Shift): Money {
-  return {
-    amountMinor: Math.round(shift.hours * shift.hourlyRate.amountMinor),
-    currency: shift.hourlyRate.currency,
-  };
+  incomeByCategory: Record<string, Money>;
 }
 
 /** Every distinct date in the month that has at least one entry. */
@@ -73,68 +85,107 @@ export function monthlySummary(
 ): MonthlySummary {
   const to = (m: Money, date: IsoDate) =>
     m.currency === currency ? m.amountMinor : convert(m, currency, ratesByDate(date)).amountMinor;
+  const m = (amountMinor: number): Money => ({ amountMinor, currency });
 
-  const names = new Map(ledger.workplaces.map((w) => [w.id, w.name]));
+  const places = new Map(ledger.workplaces.map((w) => [w.id, w]));
   const byWorkplace = new Map<string, WorkplaceTotals>();
   const place = (workplaceId: string): WorkplaceTotals => {
     let w = byWorkplace.get(workplaceId);
     if (!w) {
+      const wp = places.get(workplaceId);
+      const payFor = paysNextMonth(wp) ? shiftMonth(month, -1) : month;
       w = {
         workplaceId,
-        name: names.get(workplaceId) ?? 'Unknown',
+        name: wp?.name ?? 'Unknown',
         shifts: 0,
         hours: 0,
-        pay: zero(currency),
-        estimatedPay: zero(currency),
         cardTips: zero(currency),
         cashTips: zero(currency),
+        pay: zero(currency),
+        payFor,
+        expectedDate: expectedPayDate(wp, payFor),
+        received: false,
+        estimatedPay: zero(currency),
         total: zero(currency),
       };
       byWorkplace.set(workplaceId, w);
     }
     return w;
   };
+
+  // Estimates (hours x rate) per restaurant and work month, for this month and last month.
+  const estimate = new Map<string, number>();
+  const prev = shiftMonth(month, -1);
+  for (const s of ledger.shifts) {
+    if (!inMonth(s.date, month) && !inMonth(s.date, prev)) continue;
+    const k = `${s.workplaceId}|${s.date.slice(0, 7)}`;
+    estimate.set(k, (estimate.get(k) ?? 0) + to(shiftPay(s), s.date));
+  }
+
   let hours = 0;
-  let estimated = 0;
   let card = 0;
   let cash = 0;
-
+  let later = 0;
   for (const s of ledger.shifts) {
     if (!inMonth(s.date, month)) continue;
-    const p = to(shiftPay(s), s.date);
     const c = to(s.cardTips, s.date);
     const k = to(s.cashTips, s.date);
     hours += s.hours;
-    estimated += p;
     card += c;
     cash += k;
-
     const w = place(s.workplaceId);
     w.shifts += 1;
     w.hours += s.hours;
-    w.estimatedPay.amountMinor += p;
     w.cardTips.amountMinor += c;
     w.cashTips.amountMinor += k;
   }
 
-  for (const a of ledger.actualPay ?? []) {
-    if (a.month !== month) continue;
-    const w = place(a.workplaceId);
-    w.actualPay = { amountMinor: (w.actualPay?.amountMinor ?? 0) + to(a.amount, a.date), currency };
+  let pay = 0;
+  let received = 0;
+  let expected = 0;
+  let estimatedCounted = 0;
+  for (const p of payItems(ledger)) {
+    if (p.countMonth !== month) continue;
+    const v = to(p.amount, p.rateDate);
+    const w = place(p.workplaceId);
+    w.payFor = p.workMonth;
+    w.pay.amountMinor += v;
+    pay += v;
+    if (p.received) {
+      received += v;
+      w.received = true;
+      w.actualPay = { amountMinor: (w.actualPay?.amountMinor ?? 0) + v, currency };
+      w.receivedDate = p.date;
+    } else if (!p.inBalance) {
+      expected += v;
+    }
   }
 
-  let pay = 0;
   for (const w of byWorkplace.values()) {
+    const wp = places.get(w.workplaceId);
     w.hours = Math.round(w.hours * 100) / 100;
-    w.pay = w.actualPay ? { ...w.actualPay } : { ...w.estimatedPay };
-    if (w.actualPay) w.difference = { amountMinor: w.actualPay.amountMinor - w.estimatedPay.amountMinor, currency };
-    w.total = { amountMinor: w.pay.amountMinor + w.cardTips.amountMinor + w.cashTips.amountMinor, currency };
-    pay += w.pay.amountMinor;
+    w.estimatedPay = m(estimate.get(`${w.workplaceId}|${w.payFor}`) ?? 0);
+    estimatedCounted += w.estimatedPay.amountMinor;
+    if (w.actualPay) w.difference = m(w.actualPay.amountMinor - w.estimatedPay.amountMinor);
+    if (paysNextMonth(wp)) {
+      const l = estimate.get(`${w.workplaceId}|${month}`) ?? 0;
+      // Last month's work may already have its real amount; this month's work is still an estimate.
+      if (l > 0) {
+        w.laterPay = m(l);
+        w.laterPayDate = expectedPayDate(wp, month);
+        later += l;
+      }
+    }
+    w.total = m(w.pay.amountMinor + w.cardTips.amountMinor + w.cashTips.amountMinor);
   }
 
   let other = 0;
+  const incomeByCategory: Record<string, Money> = {};
   for (const i of ledger.income) {
-    if (inMonth(i.date, month)) other += to(i.amount, i.date);
+    if (!inMonth(i.date, month)) continue;
+    const v = to(i.amount, i.date);
+    other += v;
+    (incomeByCategory[i.category || 'Other'] ??= zero(currency)).amountMinor += v;
   }
 
   let spent = 0;
@@ -146,14 +197,16 @@ export function monthlySummary(
     (expensesByCategory[e.category] ??= zero(currency)).amountMinor += v;
   }
 
-  const m = (amountMinor: number): Money => ({ amountMinor, currency });
   const totalIncome = pay + card + cash + other;
   return {
     month,
     currency,
     hours: Math.round(hours * 100) / 100,
     shiftPay: m(pay),
-    estimatedShiftPay: m(estimated),
+    estimatedShiftPay: m(estimatedCounted),
+    receivedPay: m(received),
+    expectedPay: m(expected),
+    laterPay: m(later),
     cardTips: m(card),
     cashTips: m(cash),
     otherIncome: m(other),
@@ -162,10 +215,11 @@ export function monthlySummary(
     net: m(totalIncome - spent),
     byWorkplace: [...byWorkplace.values()].sort((a, b) => b.total.amountMinor - a.total.amountMinor),
     expensesByCategory,
+    incomeByCategory,
   };
 }
 
-/** Fetches (or reads from cache) the rates for every date in the month, then summarises. */
+/** Fetches (or reads from cache) the rates for every date the month needs, then summarises. */
 export async function monthlySummaryWithRates(
   ledger: Ledger,
   month: IsoMonth,
@@ -173,22 +227,21 @@ export async function monthlySummaryWithRates(
   currency: CurrencyCode = DEFAULT_CURRENCY,
 ): Promise<MonthlySummary> {
   const needsRates = (m: Money) => m.currency !== currency;
+  const prev = shiftMonth(month, -1);
   const dates = new Set<IsoDate>();
   for (const s of ledger.shifts) {
-    if (inMonth(s.date, month) && [s.hourlyRate, s.cardTips, s.cashTips].some(needsRates)) {
+    if ((inMonth(s.date, month) || inMonth(s.date, prev)) && [s.hourlyRate, s.cardTips, s.cashTips].some(needsRates)) {
       dates.add(s.date);
     }
   }
   for (const e of [...ledger.income, ...ledger.expenses]) {
     if (inMonth(e.date, month) && needsRates(e.amount)) dates.add(e.date);
   }
-  for (const a of ledger.actualPay ?? []) {
-    if (a.month === month && needsRates(a.amount)) dates.add(a.date);
+  for (const p of payItems(ledger)) {
+    if (p.countMonth === month && needsRates(p.amount)) dates.add(p.rateDate);
   }
   const tables = new Map<IsoDate, RateTable>();
-  await Promise.all(
-    [...dates].map(async (d) => tables.set(d, await provider.getRates(d))),
-  );
+  await Promise.all([...dates].map(async (d) => tables.set(d, await provider.getRates(d))));
   return monthlySummary(
     ledger,
     month,

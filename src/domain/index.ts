@@ -5,3 +5,5 @@ export * from './rates';
 export * from './summary';
 export * from './balance';
 export * from './timer';
+export * from './dates';
+export * from './pay';

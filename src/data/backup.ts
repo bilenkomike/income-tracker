@@ -1,7 +1,9 @@
-import { toMajor, shiftPay, type Ledger, type Money } from '../domain';
+import { expectedPayDate, toMajor, shiftPay, type Ledger, type Money } from '../domain';
+import { seedCategories } from './categories';
 import { db, loadLedger, type TrackerDb } from './db';
 
-export const BACKUP_VERSION = 1;
+/** 2: restaurants' pay day and the category list. Version 1 backups still restore. */
+export const BACKUP_VERSION = 2;
 
 export interface Backup {
   app: 'income-tracker';
@@ -37,6 +39,8 @@ export function parseBackup(text: string): Backup {
       income: l.income ?? [],
       expenses: l.expenses ?? [],
       balances: l.balances ?? [],
+      // Older backups have no category list: rebuild it from the defaults and the names on the entries.
+      categories: l.categories ?? seedCategories({ income: l.income ?? [], expenses: l.expenses ?? [] }),
     },
   };
 }
@@ -44,7 +48,8 @@ export function parseBackup(text: string): Backup {
 /** Replace everything on this device with the backup's contents. */
 export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<void> {
   const { ledger } = backup;
-  await d.transaction('rw', [d.workplaces, d.shifts, d.actualPay, d.income, d.expenses, d.balances], async () => {
+  const tables = [d.workplaces, d.shifts, d.actualPay, d.income, d.expenses, d.balances, d.categories, d.settings];
+  await d.transaction('rw', tables, async () => {
     await Promise.all([
       d.workplaces.clear(),
       d.shifts.clear(),
@@ -52,6 +57,7 @@ export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<
       d.income.clear(),
       d.expenses.clear(),
       d.balances.clear(),
+      d.categories.clear(),
     ]);
     await Promise.all([
       d.workplaces.bulkAdd(ledger.workplaces),
@@ -60,6 +66,8 @@ export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<
       d.income.bulkAdd(ledger.income),
       d.expenses.bulkAdd(ledger.expenses),
       d.balances.bulkAdd(ledger.balances),
+      d.categories.bulkAdd(ledger.categories ?? seedCategories(ledger)),
+      d.settings.put({ key: 'categoriesSeeded', value: true }),
     ]);
   });
 }
@@ -71,14 +79,16 @@ const csvCell = (v: string | number) => {
 
 /** One row per money movement, in its original currency, for spreadsheets. */
 export function ledgerToCsv(ledger: Ledger): string {
+  const places = new Map(ledger.workplaces.map((w) => [w.id, w]));
   const names = new Map(ledger.workplaces.map((w) => [w.id, w.name]));
-  const rows: (string | number)[][] = [['date', 'type', 'category', 'description', 'hours', 'amount', 'currency']];
-  const push = (date: string, type: string, cat: string, desc: string, hours: number | '', m: Money) => {
-    if (m.amountMinor !== 0 || type === 'shift pay') rows.push([date, type, cat, desc, hours, toMajor(m), m.currency]);
+  const rows: (string | number)[][] = [['date', 'type', 'category', 'description', 'hours', 'amount', 'currency', 'counts_on']];
+  const push = (date: string, type: string, cat: string, desc: string, hours: number | '', m: Money, countsOn = date) => {
+    if (m.amountMinor !== 0 || type === 'shift pay') rows.push([date, type, cat, desc, hours, toMajor(m), m.currency, countsOn]);
   };
   for (const s of ledger.shifts) {
     const place = names.get(s.workplaceId) ?? '';
-    push(s.date, 'shift pay', place, s.note ?? '', s.hours, shiftPay(s));
+    // Restaurants that pay next month: the estimate counts on the expected pay day.
+    push(s.date, 'shift pay', place, s.note ?? '', s.hours, shiftPay(s), expectedPayDate(places.get(s.workplaceId), s.date.slice(0, 7)));
     push(s.date, 'card tips', place, '', '', s.cardTips);
     push(s.date, 'cash tips', place, '', '', s.cashTips);
   }

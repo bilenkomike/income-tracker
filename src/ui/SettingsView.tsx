@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { todayIso, type Ledger } from '../domain';
 import { createBackup, downloadFile, ledgerToCsv, parseBackup, restoreBackup } from '../data/backup';
 import { requestPersistentStorage } from '../data/db';
+import { CategoriesSection } from './CategoriesSection';
 import { currencyOptions } from './currencies';
+import type { Editing } from './forms';
 import { Field } from './fields';
 import { useReportCurrency, useSetting } from './hooks';
 
-export function SettingsView({ ledger }: { ledger: Ledger }) {
+export function SettingsView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Editing) => void }) {
   const [currency, setCurrency] = useReportCurrency();
   const [lastBackup, setLastBackup] = useSetting<string | null>('lastBackupAt', null);
   const [persisted, setPersisted] = useState<boolean>();
@@ -52,6 +54,8 @@ export function SettingsView({ ledger }: { ledger: Ledger }) {
           </select>
         </Field>
       </section>
+
+      <CategoriesSection ledger={ledger} onEdit={onEdit} />
 
       <section className="card">
         <h3>Backup</h3>
