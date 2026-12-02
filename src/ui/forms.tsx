@@ -20,7 +20,9 @@ import {
   type Expense,
   type IncomeEntry,
   type Ledger,
+  type Note,
   type Shift,
+  type Todo,
   type Workplace,
 } from '../domain';
 import { db, newId } from '../data/db';
@@ -28,16 +30,19 @@ import { addCategory, deleteCategory, renameCategory, sortCategories, usageCount
 import { Field, MoneyField } from './fields';
 import { formatDate, monthName } from './hooks';
 import { amountText, hoursBetween, parseAmount } from './parse';
+import { NoteForm, TodoForm } from './PlannerForms';
 
 export type Editing =
-  | { kind: 'shift'; entry?: Shift; workplaceId?: string }
-  | { kind: 'income'; entry?: IncomeEntry }
-  | { kind: 'expense'; entry?: Expense }
+  | { kind: 'shift'; entry?: Shift; workplaceId?: string; date?: string }
+  | { kind: 'income'; entry?: IncomeEntry; date?: string }
+  | { kind: 'expense'; entry?: Expense; date?: string }
   | { kind: 'balance'; entry?: BalanceSnapshot; openingMonth?: string }
   | { kind: 'workplace'; entry?: Workplace }
   | { kind: 'tips'; entry: Shift }
   | { kind: 'actualPay'; workplaceId: string; month: string; estimate?: Money; entry?: ActualPay }
-  | { kind: 'category'; categoryKind: CategoryKind; entry?: Category };
+  | { kind: 'category'; categoryKind: CategoryKind; entry?: Category }
+  | { kind: 'todo'; entry?: Todo; due?: string }
+  | { kind: 'note'; entry?: Note; date?: string };
 
 const TITLES: Record<Editing['kind'], string> = {
   shift: 'Shift',
@@ -48,6 +53,8 @@ const TITLES: Record<Editing['kind'], string> = {
   tips: 'Tips',
   actualPay: 'Pay came',
   category: 'Category',
+  todo: 'To-do',
+  note: 'Note',
 };
 
 export function EditorSheet({
@@ -75,7 +82,9 @@ export function EditorSheet({
                   ? 'Opening balance'
                   : editing.kind === 'category'
                     ? `${isNew ? 'New' : 'Edit'} ${editing.categoryKind} category`
-                    : `${isNew ? 'New' : 'Edit'} ${TITLES[editing.kind].toLowerCase()}`}
+                    : editing.kind === 'todo' || editing.kind === 'note'
+                      ? `${isNew ? 'New' : 'Edit'} ${editing.kind === 'todo' ? 'to-do' : 'note'}`
+                      : `${isNew ? 'New' : 'Edit'} ${TITLES[editing.kind].toLowerCase()}`}
           </h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             ✕
@@ -84,20 +93,25 @@ export function EditorSheet({
         {isNew && (editing.kind === 'shift' || editing.kind === 'income' || editing.kind === 'expense' || editing.kind === 'balance') && (
           <div className="segmented" role="tablist">
             {(['shift', 'income', 'expense', 'balance'] as const).map((k) => (
-              <button key={k} role="tab" aria-selected={editing.kind === k} onClick={() => onEdit({ kind: k })}>
+              <button
+                key={k}
+                role="tab"
+                aria-selected={editing.kind === k}
+                onClick={() => onEdit(k === 'balance' ? { kind: k } : { kind: k, date: 'date' in editing ? editing.date : undefined })}
+              >
                 {TITLES[k]}
               </button>
             ))}
           </div>
         )}
         {editing.kind === 'shift' && (
-          <ShiftForm key={editing.entry?.id ?? 'new'} entry={editing.entry} workplaceId={editing.workplaceId} ledger={ledger} onDone={onClose} onAddWorkplace={() => onEdit({ kind: 'workplace' })} />
+          <ShiftForm key={editing.entry?.id ?? 'new'} entry={editing.entry} workplaceId={editing.workplaceId} date={editing.date} ledger={ledger} onDone={onClose} onAddWorkplace={() => onEdit({ kind: 'workplace' })} />
         )}
         {editing.kind === 'income' && (
-          <EntryForm key={editing.entry?.id ?? 'new'} kind="income" entry={editing.entry} ledger={ledger} onDone={onClose} onEdit={onEdit} />
+          <EntryForm key={editing.entry?.id ?? 'new'} kind="income" entry={editing.entry} date={editing.date} ledger={ledger} onDone={onClose} onEdit={onEdit} />
         )}
         {editing.kind === 'expense' && (
-          <EntryForm key={editing.entry?.id ?? 'new'} kind="expense" entry={editing.entry} ledger={ledger} onDone={onClose} onEdit={onEdit} />
+          <EntryForm key={editing.entry?.id ?? 'new'} kind="expense" entry={editing.entry} date={editing.date} ledger={ledger} onDone={onClose} onEdit={onEdit} />
         )}
         {editing.kind === 'balance' && (
           <BalanceForm key={editing.entry?.id ?? editing.openingMonth ?? 'new'} entry={editing.entry} openingMonth={editing.openingMonth} onDone={onClose} />
@@ -109,13 +123,15 @@ export function EditorSheet({
           <TipsForm key={editing.entry.id} entry={editing.entry} ledger={ledger} onDone={onClose} onEditShift={() => onEdit({ kind: 'shift', entry: editing.entry })} />
         )}
         {editing.kind === 'actualPay' && <ActualPayForm key={`${editing.workplaceId}-${editing.month}`} editing={editing} ledger={ledger} onDone={onClose} />}
+        {editing.kind === 'todo' && <TodoForm key={editing.entry?.id ?? 'new'} entry={editing.entry} due={editing.due} onDone={onClose} />}
+        {editing.kind === 'note' && <NoteForm key={editing.entry?.id ?? 'new'} entry={editing.entry} date={editing.date} onDone={onClose} />}
         {editing.kind === 'workplace' && <WorkplaceForm key={editing.entry?.id ?? 'new'} entry={editing.entry} onDone={onClose} />}
       </div>
     </div>
   );
 }
 
-function FormShell({
+export function FormShell({
   onSubmit,
   onDelete,
   error,
@@ -163,12 +179,14 @@ function useMoneyState(initial?: { amountMinor: number; currency: string }) {
 function ShiftForm({
   entry,
   workplaceId: presetPlace,
+  date: presetDate,
   ledger,
   onDone,
   onAddWorkplace,
 }: {
   entry?: Shift;
   workplaceId?: string;
+  date?: string;
   ledger: Ledger;
   onDone: () => void;
   onAddWorkplace: () => void;
@@ -178,7 +196,7 @@ function ShiftForm({
   const initialPlace =
     entry?.workplaceId ?? places.find((p) => p.id === presetPlace)?.id ?? places.find((p) => p.id === lastShift?.workplaceId)?.id ?? places[0]?.id ?? '';
   const [workplaceId, setWorkplaceId] = useState(initialPlace);
-  const [date, setDate] = useState(entry?.date ?? todayIso());
+  const [date, setDate] = useState(entry?.date ?? presetDate ?? todayIso());
   const [hours, setHours] = useState(entry ? String(entry.hours) : '');
   const [start, setStart] = useState(entry?.startedAt ? localTime(entry.startedAt) : '');
   const [end, setEnd] = useState(entry?.endedAt ? localTime(entry.endedAt) : '');
@@ -435,18 +453,20 @@ function ActualPayForm({
 function EntryForm({
   kind,
   entry,
+  date: presetDate,
   ledger,
   onDone,
   onEdit,
 }: {
   kind: CategoryKind;
   entry?: IncomeEntry | Expense;
+  date?: string;
   ledger: Ledger;
   onDone: () => void;
   onEdit: (e: Editing) => void;
 }) {
   const m = useMoneyState(entry?.amount);
-  const [date, setDate] = useState(entry?.date ?? todayIso());
+  const [date, setDate] = useState(entry?.date ?? presetDate ?? todayIso());
   const [category, setCategory] = useState(entry?.category ?? '');
   const [description, setDescription] = useState(entry?.description ?? '');
   const [error, setError] = useState<string>();

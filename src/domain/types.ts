@@ -135,3 +135,34 @@ export interface RateTable {
   /** Some extra source (e.g. UAH from the National Bank of Ukraine) failed; fetch again next time. */
   incomplete?: boolean;
 }
+
+/** Something to do, optionally by a day. Shown on the To-do screen and on the calendar. */
+export interface Todo {
+  id: string;
+  title: string;
+  /** The day it is due (optional). */
+  due?: IsoDate;
+  done: boolean;
+  /** When it was ticked off (ISO date-time). */
+  doneAt?: string;
+  details?: string;
+  /** ISO date-time. */
+  createdAt: string;
+}
+
+/** A simple text note. A note with a date also shows on that day in the calendar. */
+export interface Note {
+  id: string;
+  text: string;
+  date?: IsoDate;
+  /** ISO date-time. */
+  createdAt: string;
+  /** ISO date-time. */
+  updatedAt: string;
+}
+
+/** To-dos and notes, kept apart from the money ledger. */
+export interface Planner {
+  todos: Todo[];
+  notes: Note[];
+}

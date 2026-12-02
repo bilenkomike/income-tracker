@@ -1,0 +1,250 @@
+import { useMemo, useState } from 'react';
+import {
+  calendarMonth,
+  formatMoney,
+  inMonth,
+  isEmptyDay,
+  monthGrid,
+  shiftPay,
+  todayIso,
+  type CalendarDay,
+  type Ledger,
+  type Money,
+  type Planner,
+  type Shift,
+} from '../domain';
+import type { Editing } from './forms';
+import { formatDate, monthName, shiftMonth, useMonthLabel } from './hooks';
+import { toggleTodo } from '../data/planner';
+
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/** Estimated pay of a group of shifts (in the first shift's currency; shifts in other currencies are left out). */
+function estimate(shifts: Shift[]): Money | undefined {
+  if (!shifts.length) return undefined;
+  const currency = shifts[0].hourlyRate.currency;
+  return { currency, amountMinor: shifts.filter((s) => s.hourlyRate.currency === currency).reduce((n, s) => n + shiftPay(s).amountMinor, 0) };
+}
+
+function Dots({ day }: { day: CalendarDay }) {
+  const openTodos = day.todos.filter((t) => !t.done).length;
+  const dots = [
+    day.shifts.length > 0 && 'shift',
+    day.payExpected.length > 0 && 'pay',
+    (day.income.length > 0 || day.payCame.length > 0) && 'in',
+    day.expenses.length > 0 && 'out',
+    openTodos > 0 && 'todo',
+    day.notes.length > 0 && 'note',
+  ].filter(Boolean) as string[];
+  return (
+    <span className="cal-dots" aria-hidden>
+      {dots.map((d) => (
+        <i key={d} className={`dot ${d}`} />
+      ))}
+    </span>
+  );
+}
+
+function describeDay(day: CalendarDay) {
+  const parts = [
+    day.shifts.length && `${day.shifts.length} shift${day.shifts.length > 1 ? 's' : ''}`,
+    day.payExpected.length && 'pay expected',
+    day.payCame.length && 'pay came',
+    day.income.length && 'income',
+    day.expenses.length && `${day.expenses.length} expense${day.expenses.length > 1 ? 's' : ''}`,
+    day.todos.length && `${day.todos.length} to-do`,
+    day.notes.length && `${day.notes.length} note${day.notes.length > 1 ? 's' : ''}`,
+  ].filter(Boolean);
+  return parts.join(', ');
+}
+
+export function CalendarView({
+  ledger,
+  planner,
+  onEdit,
+  month,
+  setMonth,
+}: {
+  ledger: Ledger;
+  planner: Planner;
+  onEdit: (e: Editing) => void;
+  month: string;
+  setMonth: (m: string) => void;
+}) {
+  const today = todayIso();
+  const label = useMonthLabel(month);
+  const [picked, setPicked] = useState<string>(today);
+  const selected = inMonth(picked, month) ? picked : inMonth(today, month) ? today : `${month}-01`;
+  const days = useMemo(() => calendarMonth(ledger, planner, month), [ledger, planner, month]);
+  const weeks = useMemo(() => monthGrid(month), [month]);
+  const day = days.get(selected)!;
+  const names = new Map(ledger.workplaces.map((w) => [w.id, w.name]));
+
+  const go = (delta: number) => setMonth(shiftMonth(month, delta));
+
+  return (
+    <div className="view">
+      <header className="month-head">
+        <button className="icon-btn" aria-label="Previous month" onClick={() => go(-1)}>
+          ‹
+        </button>
+        <h1>{label}</h1>
+        <button className="icon-btn" aria-label="Next month" onClick={() => go(1)}>
+          ›
+        </button>
+      </header>
+
+      <section className="card cal">
+        <div className="cal-row cal-weekdays" aria-hidden>
+          {WEEKDAYS.map((d) => (
+            <span key={d}>{d}</span>
+          ))}
+        </div>
+        <div role="grid" aria-label={label}>
+          {weeks.map((w, i) => (
+            <div key={i} className="cal-row" role="row">
+              {w.map((date, j) =>
+                date ? (
+                  <button
+                    key={date}
+                    role="gridcell"
+                    className={`cal-day${date === today ? ' today' : ''}${date === selected ? ' selected' : ''}`}
+                    aria-selected={date === selected}
+                    aria-label={`${formatDate(date)}${isEmptyDay(days.get(date)!) ? '' : `: ${describeDay(days.get(date)!)}`}`}
+                    onClick={() => setPicked(date)}
+                  >
+                    <span className="cal-num">{Number(date.slice(8))}</span>
+                    <Dots day={days.get(date)!} />
+                  </button>
+                ) : (
+                  <span key={`x${j}`} className="cal-day blank" />
+                ),
+              )}
+            </div>
+          ))}
+        </div>
+        <p className="cal-legend small muted">
+          <span><i className="dot shift" /> shift</span>
+          <span><i className="dot pay" /> pay expected</span>
+          <span><i className="dot in" /> money in</span>
+          <span><i className="dot out" /> expense</span>
+          <span><i className="dot todo" /> to-do</span>
+          <span><i className="dot note" /> note</span>
+        </p>
+      </section>
+
+      <section className="card day-panel">
+        <div className="day-head">
+          <h3>{selected === today ? `Today · ${formatDate(selected)}` : formatDate(selected)}</h3>
+          {selected !== today && (
+            <button className="link-btn small" onClick={() => (setPicked(today), setMonth(today.slice(0, 7)))}>
+              Today
+            </button>
+          )}
+        </div>
+
+        {isEmptyDay(day) && <p className="muted small">Nothing on this day.</p>}
+
+        <ul className="day-items">
+          {day.shifts.map((s) => {
+            const tips = s.cardTips.amountMinor + s.cashTips.amountMinor;
+            return (
+              <li key={s.id}>
+                <button className="day-item" onClick={() => onEdit(s.tipsPending ? { kind: 'tips', entry: s } : { kind: 'shift', entry: s })}>
+                  <i className="dot shift" />
+                  <span className="grow">
+                    {names.get(s.workplaceId) ?? 'Shift'} · {s.hours} h
+                    <span className="muted small">
+                      {' '}
+                      {s.tipsPending ? '· tips to add' : tips ? `· tips ${formatMoney({ ...s.cardTips, amountMinor: tips })}` : ''}
+                    </span>
+                  </span>
+                  <span className="muted small">{formatMoney(shiftPay(s))}</span>
+                </button>
+              </li>
+            );
+          })}
+          {day.payExpected.map((p) => (
+            <li key={`${p.workplaceId}-${p.workMonth}`}>
+              <button className="day-item" onClick={() => onEdit({ kind: 'actualPay', workplaceId: p.workplaceId, month: p.workMonth, estimate: estimate(p.shifts) })}>
+                <i className="dot pay" />
+                <span className="grow">
+                  {names.get(p.workplaceId) ?? 'Restaurant'} pay expected
+                  <span className="muted small"> · {monthName(p.workMonth, false)} hours · tap when it came</span>
+                </span>
+                <span className="muted small">~{formatMoney(estimate(p.shifts)!)}</span>
+              </button>
+            </li>
+          ))}
+          {day.payCame.map((a) => (
+            <li key={a.id}>
+              <button className="day-item" onClick={() => onEdit({ kind: 'actualPay', workplaceId: a.workplaceId, month: a.month, entry: a })}>
+                <i className="dot in" />
+                <span className="grow">
+                  {names.get(a.workplaceId) ?? 'Restaurant'} pay came<span className="muted small"> · {monthName(a.month, false)} hours</span>
+                </span>
+                <span className="pos">+{formatMoney(a.amount)}</span>
+              </button>
+            </li>
+          ))}
+          {day.income.map((x) => (
+            <li key={x.id}>
+              <button className="day-item" onClick={() => onEdit({ kind: 'income', entry: x })}>
+                <i className="dot in" />
+                <span className="grow">{x.description || x.category || 'Income'}</span>
+                <span className="pos">+{formatMoney(x.amount)}</span>
+              </button>
+            </li>
+          ))}
+          {day.expenses.map((x) => (
+            <li key={x.id}>
+              <button className="day-item" onClick={() => onEdit({ kind: 'expense', entry: x })}>
+                <i className="dot out" />
+                <span className="grow">
+                  {x.category}
+                  {x.description && <span className="muted small"> · {x.description}</span>}
+                </span>
+                <span className="neg">−{formatMoney(x.amount)}</span>
+              </button>
+            </li>
+          ))}
+          {day.balances.map((b) => (
+            <li key={b.id}>
+              <button className="day-item" onClick={() => onEdit({ kind: 'balance', entry: b })}>
+                <i className="dot" />
+                <span className="grow">Balance set</span>
+                <span className="muted">{formatMoney(b.amount)}</span>
+              </button>
+            </li>
+          ))}
+          {day.todos.map((t) => (
+            <li key={t.id} className="todo-line">
+              <button className={`todo-check${t.done ? ' done' : ''}`} aria-label={t.done ? `Mark "${t.title}" not done` : `Mark "${t.title}" done`} onClick={() => toggleTodo(t)}>
+                {t.done ? '✓' : ''}
+              </button>
+              <button className={`day-item${t.done ? ' done-text' : ''}`} onClick={() => onEdit({ kind: 'todo', entry: t })}>
+                <span className="grow">{t.title}</span>
+              </button>
+            </li>
+          ))}
+          {day.notes.map((n) => (
+            <li key={n.id}>
+              <button className="day-item" onClick={() => onEdit({ kind: 'note', entry: n })}>
+                <i className="dot note" />
+                <span className="grow note-preview">{n.text}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        <div className="chips day-add">
+          <button className="chip ghost" onClick={() => onEdit({ kind: 'shift', date: selected })}>+ Shift</button>
+          <button className="chip ghost" onClick={() => onEdit({ kind: 'income', date: selected })}>+ Income</button>
+          <button className="chip ghost" onClick={() => onEdit({ kind: 'expense', date: selected })}>+ Expense</button>
+          <button className="chip ghost" onClick={() => onEdit({ kind: 'todo', due: selected })}>+ To-do</button>
+          <button className="chip ghost" onClick={() => onEdit({ kind: 'note', date: selected })}>+ Note</button>
+        </div>
+      </section>
+    </div>
+  );
+}

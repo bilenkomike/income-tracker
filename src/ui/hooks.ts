@@ -15,14 +15,20 @@ import {
   type IsoMonth,
   type Ledger,
   type MonthlySummary,
+  type Planner,
 } from '../domain';
-import { DexieRateStore, db, loadLedger } from '../data/db';
+import { DexieRateStore, db, loadLedger, loadPlanner } from '../data/db';
 
 export const rateProvider = new CachedRateProvider(new DexieRateStore(), new WithUahProvider(new FrankfurterProvider()));
 
 /** The whole ledger, re-read whenever anything in the database changes. */
 export function useLedger(): Ledger | undefined {
   return useLiveQuery(() => loadLedger(), []);
+}
+
+/** To-dos and notes, re-read whenever they change. */
+export function usePlanner(): Planner | undefined {
+  return useLiveQuery(() => loadPlanner(), []);
 }
 
 export function useSetting<T>(key: string, fallback: T): [T, (v: T) => Promise<void>] {

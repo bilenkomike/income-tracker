@@ -1,15 +1,21 @@
-import { expectedPayDate, toMajor, shiftPay, type Ledger, type Money } from '../domain';
+import { expectedPayDate, toMajor, shiftPay, type Ledger, type Money, type Note, type Todo } from '../domain';
 import { seedCategories } from './categories';
-import { db, loadLedger, type TrackerDb } from './db';
+import { db, loadLedger, loadPlanner, type TrackerDb } from './db';
 
-/** 2: restaurants' pay day and the category list. Version 1 backups still restore. */
-export const BACKUP_VERSION = 2;
+/**
+ * 2: restaurants' pay day and the category list. 3: to-dos and notes.
+ * Older backups still restore; they have no to-dos or notes, so the ones on the device are kept.
+ */
+export const BACKUP_VERSION = 3;
 
 export interface Backup {
   app: 'income-tracker';
   version: number;
   exportedAt: string;
   ledger: Ledger;
+  /** Missing in backups made before version 3. */
+  todos?: Todo[];
+  notes?: Note[];
 }
 
 export async function createBackup(d: TrackerDb = db): Promise<Backup> {
@@ -18,6 +24,7 @@ export async function createBackup(d: TrackerDb = db): Promise<Backup> {
     version: BACKUP_VERSION,
     exportedAt: new Date().toISOString(),
     ledger: await loadLedger(d),
+    ...(await loadPlanner(d)),
   };
 }
 
@@ -45,11 +52,23 @@ export function parseBackup(text: string): Backup {
   };
 }
 
-/** Replace everything on this device with the backup's contents. */
+/**
+ * Replace everything on this device with the backup's contents.
+ * To-dos and notes are replaced only when the backup has them (version 3 and later), so restoring an
+ * older backup never wipes the to-dos and notes on the device.
+ */
 export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<void> {
   const { ledger } = backup;
-  const tables = [d.workplaces, d.shifts, d.actualPay, d.income, d.expenses, d.balances, d.categories, d.settings];
+  const tables = [d.workplaces, d.shifts, d.actualPay, d.income, d.expenses, d.balances, d.categories, d.settings, d.todos, d.notes];
   await d.transaction('rw', tables, async () => {
+    if (backup.todos) {
+      await d.todos.clear();
+      await d.todos.bulkAdd(backup.todos);
+    }
+    if (backup.notes) {
+      await d.notes.clear();
+      await d.notes.bulkAdd(backup.notes);
+    }
     await Promise.all([
       d.workplaces.clear(),
       d.shifts.clear(),
