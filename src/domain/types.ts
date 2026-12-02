@@ -23,6 +23,11 @@ export interface Workplace {
   /** Default hourly rate, copied onto each new shift. */
   hourlyRate: Money;
   archived?: boolean;
+  /**
+   * Day of the month the hourly pay usually arrives, in the month after the work (e.g. 10 = around the 10th
+   * of next month). Left empty, the pay counts on the shift days, as before. Tips always count on the shift day.
+   */
+  payDay?: number;
 }
 
 export interface Shift {
@@ -79,6 +84,15 @@ export interface BalanceSnapshot {
   note?: string;
 }
 
+export type CategoryKind = 'income' | 'expense';
+
+/** A category you can pick for income or expenses. Entries store the name, so renaming updates them. */
+export interface Category {
+  id: string;
+  kind: CategoryKind;
+  name: string;
+}
+
 /**
  * The real hourly pay a restaurant paid for a month, from the payslip.
  * Replaces the estimate (hours x rate) for that restaurant and month; tips stay as entered on the shifts.
@@ -89,7 +103,7 @@ export interface ActualPay {
   /** The month the work was done in. */
   month: IsoMonth;
   amount: Money;
-  /** When it was paid; used for the exchange rate. */
+  /** When it was paid (the money came); used for the balance and the exchange rate. */
   date: IsoDate;
   note?: string;
 }
@@ -102,6 +116,8 @@ export interface Ledger {
   income: IncomeEntry[];
   expenses: Expense[];
   balances: BalanceSnapshot[];
+  /** Optional so older backups and callers keep working. */
+  categories?: Category[];
 }
 
 /**

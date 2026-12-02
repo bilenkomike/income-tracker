@@ -2,6 +2,7 @@ import Dexie, { type EntityTable } from 'dexie';
 import type {
   ActualPay,
   BalanceSnapshot,
+  Category,
   Expense,
   IncomeEntry,
   IsoDate,
@@ -24,6 +25,7 @@ export class TrackerDb extends Dexie {
   income!: EntityTable<IncomeEntry, 'id'>;
   expenses!: EntityTable<Expense, 'id'>;
   balances!: EntityTable<BalanceSnapshot, 'id'>;
+  categories!: EntityTable<Category, 'id'>;
   rates!: EntityTable<RateTable, 'date'>;
   settings!: EntityTable<Setting, 'key'>;
 
@@ -40,21 +42,24 @@ export class TrackerDb extends Dexie {
     });
     // v2: real monthly pay per restaurant from the payslip.
     this.version(2).stores({ actualPay: 'id, month, workplaceId' });
+    // v3: income and expense categories you can add, rename and delete. Filled on first start (see ensureCategories).
+    this.version(3).stores({ categories: 'id, kind' });
   }
 }
 
 export const db = new TrackerDb();
 
 export async function loadLedger(d: TrackerDb = db): Promise<Ledger> {
-  const [workplaces, shifts, actualPay, income, expenses, balances] = await Promise.all([
+  const [workplaces, shifts, actualPay, income, expenses, balances, categories] = await Promise.all([
     d.workplaces.toArray(),
     d.shifts.toArray(),
     d.actualPay.toArray(),
     d.income.toArray(),
     d.expenses.toArray(),
     d.balances.toArray(),
+    d.categories.toArray(),
   ]);
-  return { workplaces, shifts, actualPay, income, expenses, balances };
+  return { workplaces, shifts, actualPay, income, expenses, balances, categories };
 }
 
 /** Exchange rates cached in IndexedDB so past months work offline. */

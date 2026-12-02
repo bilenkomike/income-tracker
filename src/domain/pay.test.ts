@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+import {
+  currentBalance,
+  dayInMonth,
+  expectedPay,
+  money,
+  monthlySummary,
+  openingDate,
+  type Ledger,
+  type RateTable,
+  type Shift,
+} from './index';
+
+const t = (date: string): RateTable => ({ date, publishedDate: date, base: 'EUR', rates: { EUR: 1, USD: 1.25 } });
+
+const shift = (over: Partial<Shift>): Shift => ({
+  id: crypto.randomUUID(),
+  workplaceId: 'a',
+  date: '2026-11-02',
+  hours: 8,
+  hourlyRate: money(10),
+  cardTips: money(0),
+  cashTips: money(0),
+  ...over,
+});
+
+describe('dates', () => {
+  it('clamps the pay day to the month and finds the opening date', () => {
+    expect(dayInMonth('2027-02', 31)).toBe('2027-02-28');
+    expect(dayInMonth('2026-12', 10)).toBe('2026-12-10');
+    expect(openingDate('2026-12')).toBe('2026-11-30');
+    expect(openingDate('2027-01')).toBe('2026-12-31');
+  });
+});
+
+describe('hourly pay that comes next month', () => {
+  const ledger: Ledger = {
+    workplaces: [
+      { id: 'a', name: 'Next month', hourlyRate: money(10), payDay: 10 },
+      { id: 'b', name: 'Same month', hourlyRate: money(12) },
+    ],
+    shifts: [
+      shift({ workplaceId: 'a', date: '2026-10-20', hours: 10, cardTips: money(7) }),
+      shift({ workplaceId: 'a', date: '2026-11-02', hours: 8, cardTips: money(20), cashTips: money(5) }),
+      shift({ workplaceId: 'b', date: '2026-11-03', hours: 5, hourlyRate: money(12) }),
+    ],
+    income: [],
+    expenses: [],
+    balances: [],
+  };
+
+  it('counts tips on the shift day but the hours in the next month', () => {
+    const nov = monthlySummary(ledger, '2026-11', t);
+    const a = nov.byWorkplace.find((w) => w.workplaceId === 'a')!;
+    expect(a.hours).toBe(8);
+    expect(a.cardTips).toEqual(money(20));
+    expect(a.cashTips).toEqual(money(5));
+    // October's 10 h are expected on 10 November.
+    expect(a.payFor).toBe('2026-10');
+    expect(a.expectedDate).toBe('2026-11-10');
+    expect(a.pay).toEqual(money(100));
+    expect(a.received).toBe(false);
+    // November's 8 h come in December.
+    expect(a.laterPay).toEqual(money(80));
+    expect(a.laterPayDate).toBe('2026-12-10');
+    expect(nov.expectedPay).toEqual(money(100));
+    expect(nov.laterPay).toEqual(money(80));
+    // Same-month restaurant unchanged.
+    expect(nov.byWorkplace.find((w) => w.workplaceId === 'b')!.pay).toEqual(money(60));
+    expect(nov.totalIncome).toEqual(money(100 + 60 + 25));
+
+    const dec = monthlySummary(ledger, '2026-12', t);
+    expect(dec.shiftPay).toEqual(money(80));
+    expect(dec.cardTips).toEqual(money(0));
+  });
+
+  it('uses the exact amount once it came, and compares with the estimate', () => {
+    const l: Ledger = {
+      ...ledger,
+      actualPay: [{ id: 'p', workplaceId: 'a', month: '2026-10', amount: money(95), date: '2026-11-12' }],
+    };
+    const a = monthlySummary(l, '2026-11', t).byWorkplace.find((w) => w.workplaceId === 'a')!;
+    expect(a.received).toBe(true);
+    expect(a.receivedDate).toBe('2026-11-12');
+    expect(a.pay).toEqual(money(95));
+    expect(a.estimatedPay).toEqual(money(100));
+    expect(a.difference).toEqual(money(-5));
+    expect(expectedPay(l).map((e) => e.workMonth)).toEqual(['2026-11']);
+  });
+
+  it('adds pay to the balance only when it came', () => {
+    const l: Ledger = { ...ledger, balances: [{ id: 'b', date: '2026-10-31', amount: money(1000) }] };
+    // Tips from 2 Nov and same-month pay from 3 Nov, but not October's expected pay.
+    expect(currentBalance(l, '2026-11-30', t).balance).toEqual(money(1000 + 25 + 60));
+    const came: Ledger = {
+      ...l,
+      actualPay: [{ id: 'p', workplaceId: 'a', month: '2026-10', amount: money(125, 'USD'), date: '2026-11-12' }],
+    };
+    expect(currentBalance(came, '2026-11-11', t).balance).toEqual(money(1000 + 25 + 60));
+    expect(currentBalance(came, '2026-11-30', t).balance).toEqual(money(1000 + 25 + 60 + 100));
+  });
+
+  it('groups income by category', () => {
+    const l: Ledger = {
+      ...ledger,
+      income: [
+        { id: 'i1', date: '2026-11-04', amount: money(50), category: 'Gift' },
+        { id: 'i2', date: '2026-11-05', amount: money(30) },
+      ],
+    };
+    const s = monthlySummary(l, '2026-11', t);
+    expect(s.incomeByCategory).toEqual({ Gift: money(50), Other: money(30) });
+  });
+});

@@ -7,6 +7,8 @@ import {
   WithUahProvider,
   currentBalanceWithRates,
   monthlySummaryWithRates,
+  lastDayOfMonth,
+  openingDate,
   todayIso,
   type CurrencyCode,
   type CurrentBalance,
@@ -38,7 +40,12 @@ export function useReportCurrency() {
 
 interface MonthData {
   summary?: MonthlySummary;
+  /** Balance now (or at the end of a past month). */
   balance?: CurrentBalance;
+  /** Balance at the start of the month (end of the day before the 1st). No `from` means none was entered. */
+  opening?: CurrentBalance;
+  /** Balance at the end of the month, only for months that have ended. */
+  closing?: CurrentBalance;
   error?: string;
 }
 
@@ -53,8 +60,11 @@ export function useMonthData(ledger: Ledger | undefined, month: IsoMonth, curren
     Promise.all([
       monthlySummaryWithRates(ledger, month, rateProvider, currency),
       currentBalanceWithRates(ledger, asOf, rateProvider, currency),
+      openingDate(month) < today ? currentBalanceWithRates(ledger, openingDate(month), rateProvider, currency) : undefined,
     ])
-      .then(([summary, balance]) => !cancelled && setData({ summary, balance }))
+      .then(([summary, balance, opening]) =>
+        !cancelled && setData({ summary, balance, opening, closing: lastDay < today ? balance : undefined }),
+      )
       .catch((err: unknown) => {
         if (cancelled) return;
         setData({
@@ -70,17 +80,7 @@ export function useMonthData(ledger: Ledger | undefined, month: IsoMonth, curren
   return data;
 }
 
-export function lastDayOfMonth(month: IsoMonth): string {
-  const [y, m] = month.split('-').map(Number);
-  const d = new Date(y, m, 0).getDate();
-  return `${month}-${String(d).padStart(2, '0')}`;
-}
-
-export function shiftMonth(month: IsoMonth, delta: number): IsoMonth {
-  const [y, m] = month.split('-').map(Number);
-  const d = new Date(y, m - 1 + delta, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-}
+export { lastDayOfMonth, shiftMonth } from '../domain';
 
 export function useMonthLabel(month: IsoMonth) {
   return useMemo(() => {
@@ -94,4 +94,10 @@ export function formatDate(date: string) {
   return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).format(
     new Date(y, m - 1, d),
   );
+}
+
+/** "November 2026" */
+export function monthName(month: IsoMonth, withYear = true) {
+  const [y, m] = month.split('-').map(Number);
+  return new Intl.DateTimeFormat(undefined, withYear ? { month: 'long', year: 'numeric' } : { month: 'long' }).format(new Date(y, m - 1, 1));
 }

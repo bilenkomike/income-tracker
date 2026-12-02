@@ -5,8 +5,3 @@ export const CURRENCIES = ['EUR', 'USD', 'GBP', 'UAH'];
 export function currencyOptions(current?: string): string[] {
   return current && !CURRENCIES.includes(current) ? [...CURRENCIES, current] : CURRENCIES;
 }
-
-export const DEFAULT_EXPENSE_CATEGORIES = [
-  'Rent', 'Groceries', 'Eating out', 'Transport', 'Utilities', 'Phone & internet', 'Health',
-  'Shopping', 'Fun', 'Travel', 'Subscriptions', 'Other',
-];

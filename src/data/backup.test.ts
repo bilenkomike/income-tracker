@@ -1,8 +1,10 @@
 import 'fake-indexeddb/auto';
+import Dexie from 'dexie';
 import { describe, expect, it } from 'vitest';
 import { money } from '../domain';
 import { DexieRateStore, TrackerDb, loadLedger } from './db';
 import { createBackup, ledgerToCsv, parseBackup, restoreBackup } from './backup';
+import { deleteCategory, ensureCategories, renameCategory } from './categories';
 
 const sample = () => {
   const d = new TrackerDb(`test-${Math.random()}`);
@@ -36,17 +38,17 @@ describe('storage and backup', () => {
 
   it('exports CSV with escaped cells and signed expenses', async () => {
     const csv = ledgerToCsv({
-      workplaces: [{ id: 'w', name: 'Cafe', hourlyRate: money(10) }],
+      workplaces: [{ id: 'w', name: 'Cafe', hourlyRate: money(10), payDay: 10 }],
       shifts: [{ id: 's', workplaceId: 'w', date: '2026-11-02', hours: 8, hourlyRate: money(10), cardTips: money(5), cashTips: money(0) }],
       income: [],
       expenses: [{ id: 'e', date: '2026-11-03', amount: money(12.5), category: 'Food, drinks' }],
       balances: [],
     });
     expect(csv.split('\n')).toEqual([
-      'date,type,category,description,hours,amount,currency',
-      '2026-11-02,shift pay,Cafe,,8,80,EUR',
-      '2026-11-02,card tips,Cafe,,,5,EUR',
-      '2026-11-03,expense,"Food, drinks",,,-12.5,EUR',
+      'date,type,category,description,hours,amount,currency,counts_on',
+      '2026-11-02,shift pay,Cafe,,8,80,EUR,2026-12-10',
+      '2026-11-02,card tips,Cafe,,,5,EUR,2026-11-02',
+      '2026-11-03,expense,"Food, drinks",,,-12.5,EUR,2026-11-03',
       '',
     ]);
   });
@@ -58,5 +60,85 @@ describe('storage and backup', () => {
     }
     expect((await store.latestOnOrBefore('2026-11-07'))?.date).toBe('2026-11-05');
     expect(await store.latestOnOrBefore('2026-10-01')).toBeUndefined();
+  });
+
+  it('restores a version 1 backup and rebuilds its categories from the entries', async () => {
+    const v1 = JSON.stringify({
+      app: 'income-tracker', version: 1, exportedAt: '2026-11-01T00:00:00Z',
+      ledger: { workplaces: [], shifts: [], income: [], balances: [], expenses: [{ id: 'e', date: '2026-11-03', amount: money(5), category: 'Cats' }] },
+    });
+    const d = sample();
+    await restoreBackup(parseBackup(v1), d);
+    const names = (await d.categories.toArray()).filter((c) => c.kind === 'expense').map((c) => c.name);
+    expect(names).toContain('Cats');
+    expect(names).toContain('Groceries');
+  });
+});
+
+describe('categories', () => {
+  it('seeds once from defaults and used names, then renames and deletes across entries', async () => {
+    const d = sample();
+    await d.expenses.bulkAdd([
+      { id: 'e1', date: '2026-11-03', amount: money(5), category: 'Coffee' },
+      { id: 'e2', date: '2026-11-04', amount: money(6), category: 'Coffee' },
+    ]);
+    await d.income.add({ id: 'i1', date: '2026-11-04', amount: money(6) });
+    await ensureCategories(d);
+    await ensureCategories(d);
+    const all = await d.categories.toArray();
+    expect(all.filter((c) => c.name === 'Coffee')).toHaveLength(1);
+    expect(all.some((c) => c.kind === 'income' && c.name === 'Salary')).toBe(true);
+
+    const coffee = all.find((c) => c.name === 'Coffee')!;
+    await renameCategory(coffee, 'Cafés', d);
+    expect((await d.expenses.toArray()).map((e) => e.category)).toEqual(['Cafés', 'Cafés']);
+
+    // Renaming onto an existing name merges.
+    await renameCategory({ ...coffee, name: 'Cafés' }, 'Eating out', d);
+    expect((await d.categories.where('kind').equals('expense').toArray()).filter((c) => c.name === 'Eating out')).toHaveLength(1);
+    expect((await d.expenses.get('e1'))!.category).toBe('Eating out');
+
+    const eating = (await d.categories.toArray()).find((c) => c.name === 'Eating out')!;
+    await deleteCategory(eating, 'Other', d);
+    expect((await d.expenses.get('e2'))!.category).toBe('Other');
+
+    // Income without a category counts as "Other"; renaming Other updates it.
+    const otherIncome = (await d.categories.toArray()).find((c) => c.kind === 'income' && c.name === 'Other')!;
+    await renameCategory(otherIncome, 'Misc', d);
+    expect((await d.income.get('i1'))!.category).toBe('Misc');
+  });
+});
+
+describe('upgrade from the version already on the phone', () => {
+  it('keeps every existing entry when the database moves from v2 to v3', async () => {
+    const name = `upgrade-${Math.random()}`;
+    // The schema as shipped before this change (v1 + v2).
+    const old = new Dexie(name);
+    old.version(1).stores({
+      workplaces: 'id, name', shifts: 'id, date, workplaceId', income: 'id, date',
+      expenses: 'id, date, category', balances: 'id, date', rates: 'date', settings: 'key',
+    });
+    old.version(2).stores({ actualPay: 'id, month, workplaceId' });
+    await old.open();
+    await old.table('workplaces').add({ id: 'w', name: 'Cafe', hourlyRate: money(10) });
+    await old.table('shifts').add({ id: 's', workplaceId: 'w', date: '2026-11-02', hours: 8, hourlyRate: money(10), cardTips: money(5), cashTips: money(3) });
+    await old.table('actualPay').add({ id: 'p', workplaceId: 'w', month: '2026-10', amount: money(90), date: '2026-11-05' });
+    await old.table('income').add({ id: 'i', date: '2026-11-04', amount: money(50) });
+    await old.table('expenses').add({ id: 'e', date: '2026-11-03', amount: money(12.5), category: 'Coffee' });
+    await old.table('balances').add({ id: 'b', date: '2026-10-31', amount: money(500) });
+    await old.table('settings').add({ key: 'runningShift', value: { workplaceId: 'w', startedAt: '2026-12-02T18:00:00Z' } });
+    old.close();
+
+    const upgraded = new TrackerDb(name);
+    await ensureCategories(upgraded);
+    const l = await loadLedger(upgraded);
+    expect(l.workplaces).toHaveLength(1);
+    expect(l.shifts[0].cardTips).toEqual(money(5));
+    expect(l.actualPay).toHaveLength(1);
+    expect(l.income).toHaveLength(1);
+    expect(l.expenses[0].category).toBe('Coffee');
+    expect(l.balances).toHaveLength(1);
+    expect((await upgraded.settings.get('runningShift'))?.value).toBeTruthy();
+    expect(l.categories!.some((c) => c.kind === 'expense' && c.name === 'Coffee')).toBe(true);
   });
 });

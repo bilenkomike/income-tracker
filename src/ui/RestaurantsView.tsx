@@ -25,7 +25,9 @@ export function RestaurantsView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e
                       {p.name}
                       {p.archived && <span className="muted small"> (archived)</span>}
                     </span>
-                    <span className="muted small">{count} shifts</span>
+                    <span className="muted small">
+                      {count} shifts · {p.payDay ? `paid ~day ${p.payDay} of next month` : 'pay counted on shift days'}
+                    </span>
                   </span>
                   <span>{formatMoney(p.hourlyRate)}/h</span>
                 </button>

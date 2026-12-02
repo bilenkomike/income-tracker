@@ -1,30 +1,57 @@
-import { useState } from 'react';
-import { formatMoney, inMonth, shiftPay, todayIso, type Ledger, type Money, type Shift } from '../domain';
+import {
+  expectedPayDate,
+  formatMoney,
+  inMonth,
+  openingDate,
+  paysNextMonth,
+  shiftPay,
+  todayIso,
+  type Ledger,
+  type Money,
+  type Shift,
+  type Workplace,
+} from '../domain';
 import type { Editing } from './forms';
 import { ShiftTimer, TipsPending } from './ShiftTimer';
-import { PayslipNudge } from './PayslipNudge';
-import { formatDate, shiftMonth, useMonthData, useMonthLabel, useReportCurrency } from './hooks';
+import { PayExpected, PayslipNudge } from './PayslipNudge';
+import { formatDate, monthName, shiftMonth, useMonthData, useMonthLabel, useReportCurrency } from './hooks';
 
 const fmt = (m?: Money) => (m ? formatMoney(m) : '…');
 
-/** Pay plus tips when they share a currency, otherwise just the pay. */
-function shiftTotal(s: Shift): Money {
-  const pay = shiftPay(s);
+/** What a shift adds to this month: pay plus tips when they share a currency (only tips when the pay comes next month). */
+function shiftTotal(s: Shift, w?: Workplace): Money {
+  const pay = paysNextMonth(w) ? { ...shiftPay(s), amountMinor: 0 } : shiftPay(s);
   const tips = [s.cardTips, s.cashTips].filter((t) => t.currency === pay.currency);
   return { ...pay, amountMinor: pay.amountMinor + tips.reduce((n, t) => n + t.amountMinor, 0) };
 }
 
-export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Editing) => void }) {
-  const [month, setMonth] = useState(todayIso().slice(0, 7));
+export function MonthView({
+  ledger,
+  onEdit,
+  month,
+  setMonth,
+  onReport,
+}: {
+  ledger: Ledger;
+  onEdit: (e: Editing) => void;
+  month: string;
+  setMonth: (m: string) => void;
+  onReport: () => void;
+}) {
   const [currency] = useReportCurrency();
-  const { summary: s, balance, error } = useMonthData(ledger, month, currency);
+  const { summary: s, balance, opening, error } = useMonthData(ledger, month, currency);
   const label = useMonthLabel(month);
   const isCurrent = month === todayIso().slice(0, 7);
+  const places = new Map(ledger.workplaces.map((w) => [w.id, w]));
   const names = new Map(ledger.workplaces.map((w) => [w.id, w.name]));
+  const openingEntry = ledger.balances.find((b) => b.date === openingDate(month));
+  const editOpening = () => onEdit({ kind: 'balance', entry: openingEntry, openingMonth: month });
 
   type Row = { id: string; date: string; title: string; sub?: string; amount: Money; sign: 1 | -1 | 0; edit: Editing };
   const rows: Row[] = [
     ...ledger.shifts.filter((x) => inMonth(x.date, month)).map((x): Row => {
+      const w = places.get(x.workplaceId);
+      const payLater = paysNextMonth(w) ? ` · pay ~${formatDate(expectedPayDate(w, month)!)}` : '';
       const tips = [x.cardTips.amountMinor && `card ${formatMoney(x.cardTips)}`, x.cashTips.amountMinor && `cash ${formatMoney(x.cashTips)}`]
         .filter(Boolean)
         .join(' · ');
@@ -32,14 +59,32 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
         id: x.id,
         date: x.date,
         title: names.get(x.workplaceId) ?? 'Shift',
-        sub: `${x.hours} h × ${formatMoney(x.hourlyRate)}${tips ? ` · tips ${tips}` : x.tipsPending ? ' · tips to add' : ''}`,
-        amount: shiftTotal(x),
+        sub: `${x.hours} h × ${formatMoney(x.hourlyRate)}${payLater}${tips ? ` · tips ${tips}` : x.tipsPending ? ' · tips to add' : ''}`,
+        amount: shiftTotal(x, w),
         sign: 1,
         edit: x.tipsPending ? { kind: 'tips', entry: x } : { kind: 'shift', entry: x },
       };
     }),
+    // Hourly pay from restaurants that pay next month: last month's hours, expected or came this month.
+    ...(s?.byWorkplace ?? [])
+      .filter((w) => paysNextMonth(places.get(w.workplaceId)) && w.pay.amountMinor > 0)
+      .map((w): Row => ({
+        id: `pay-${w.workplaceId}`,
+        date: w.receivedDate ?? w.expectedDate ?? `${month}-01`,
+        title: `${w.name} pay · ${monthName(w.payFor, false)} hours`,
+        sub: w.received ? 'came' : 'expected, estimated · tap when it came',
+        amount: w.pay,
+        sign: 1,
+        edit: { kind: 'actualPay', workplaceId: w.workplaceId, month: w.payFor },
+      })),
     ...ledger.income.filter((x) => inMonth(x.date, month)).map((x): Row => ({
-      id: x.id, date: x.date, title: x.description || 'Income', amount: x.amount, sign: 1, edit: { kind: 'income', entry: x },
+      id: x.id,
+      date: x.date,
+      title: x.description || x.category || 'Income',
+      sub: x.description ? x.category : undefined,
+      amount: x.amount,
+      sign: 1,
+      edit: { kind: 'income', entry: x },
     })),
     ...ledger.expenses.filter((x) => inMonth(x.date, month)).map((x): Row => ({
       id: x.id, date: x.date, title: x.category, sub: x.description, amount: x.amount, sign: -1, edit: { kind: 'expense', entry: x },
@@ -68,16 +113,26 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
 
       <ShiftTimer ledger={ledger} onEdit={onEdit} onlyWhenRunning={!isCurrent} />
       {isCurrent && <TipsPending ledger={ledger} onEdit={onEdit} />}
+      {isCurrent && <PayExpected ledger={ledger} onEdit={onEdit} />}
       {isCurrent && <PayslipNudge ledger={ledger} onEdit={onEdit} />}
 
-      <section className="card balance-card" onClick={() => onEdit({ kind: 'balance' })}>
-        <span className="muted">Balance{balance?.from ? '' : ' (tap to set your starting balance)'}</span>
-        <strong className="big">{fmt(balance?.balance)}</strong>
-        {balance?.from && (
+      <section className="balance-split">
+        <button className="card" onClick={editOpening}>
+          <span className="muted small">Start of month</span>
+          {opening?.from ? (
+            <strong className="big">{fmt(opening.balance)}</strong>
+          ) : (
+            <span className="link">Set opening balance</span>
+          )}
+          <span className="muted small">{openingEntry ? 'entered' : opening?.from ? `from ${formatDate(opening.from.date)}` : 'not entered yet'}</span>
+        </button>
+        <button className="card" onClick={() => onEdit({ kind: 'balance' })}>
+          <span className="muted small">{isCurrent ? 'Balance now' : month < todayIso().slice(0, 7) ? 'End of month' : 'Balance'}</span>
+          <strong className="big">{fmt(balance?.balance)}</strong>
           <span className="muted small">
-            From {fmt(balance.starting)} on {formatDate(balance.from.date)}
+            {s && s.expectedPay.amountMinor > 0 ? `+ ${fmt(s.expectedPay)} pay expected` : balance?.from ? 'tap to correct' : 'no balance entered yet'}
           </span>
-        )}
+        </button>
       </section>
 
       <section className="totals">
@@ -95,22 +150,35 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
         </div>
       </section>
 
-      {s && (s.hours > 0 || s.otherIncome.amountMinor > 0 || s.byWorkplace.length > 0) && (
+      {s && (s.hours > 0 || s.totalIncome.amountMinor > 0 || s.byWorkplace.length > 0) && (
         <section className="card">
           <h3>Income</h3>
           <dl className="lines">
             <dt>
-              Hourly pay ({s.hours} h)
-              {s.byWorkplace.some((w) => !w.actualPay) && <span className="muted small"> {s.byWorkplace.some((w) => w.actualPay) ? 'partly estimated' : 'estimated'}</span>}
+              Hourly pay
+              {s.byWorkplace.some((w) => w.pay.amountMinor > 0 && !w.received) && (
+                <span className="muted small"> {s.receivedPay.amountMinor > 0 ? 'partly estimated' : 'estimated'}</span>
+              )}
             </dt>
             <dd>{fmt(s.shiftPay)}</dd>
             <dt>Card tips</dt>
             <dd>{fmt(s.cardTips)}</dd>
             <dt>Cash tips</dt>
             <dd>{fmt(s.cashTips)}</dd>
-            <dt>Other income</dt>
-            <dd>{fmt(s.otherIncome)}</dd>
+            {Object.entries(s.incomeByCategory)
+              .sort((a, b) => b[1].amountMinor - a[1].amountMinor)
+              .map(([cat, m]) => (
+                <div key={cat} className="line-group">
+                  <dt>{cat}</dt>
+                  <dd>{fmt(m)}</dd>
+                </div>
+              ))}
           </dl>
+          {s.laterPay.amountMinor > 0 && (
+            <p className="muted small" style={{ marginTop: 8 }}>
+              Pay for this month's hours at restaurants that pay next month: about {fmt(s.laterPay)}, counted next month.
+            </p>
+          )}
           {s.byWorkplace.length > 0 && (
             <>
               <h4>By restaurant</h4>
@@ -119,7 +187,7 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
                   <li key={w.workplaceId}>
                     <button
                       className="place-row"
-                      onClick={() => onEdit({ kind: 'actualPay', workplaceId: w.workplaceId, month, estimate: w.estimatedPay })}
+                      onClick={() => onEdit({ kind: 'actualPay', workplaceId: w.workplaceId, month: w.payFor, estimate: w.estimatedPay })}
                     >
                       <span className="place-name">
                         <span>{w.name}</span>
@@ -129,9 +197,10 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
                       </span>
                       <span className="place-total">{fmt(w.total)}</span>
                       <span className="place-pay small">
+                        {w.payFor !== month && <span className="muted">{monthName(w.payFor, false)} hours: </span>}
                         {w.actualPay ? (
                           <>
-                            <span className="muted">Pay: est. {fmt(w.estimatedPay)} → actual {fmt(w.actualPay)}</span>
+                            <span className="muted">Pay: est. {fmt(w.estimatedPay)} → came {fmt(w.actualPay)}</span>
                             <span className={w.difference!.amountMinor < 0 ? 'neg' : 'pos'}>
                               {' '}
                               {w.difference!.amountMinor === 0 ? '±0' : `${w.difference!.amountMinor > 0 ? '+' : '−'}${formatMoney({ ...w.difference!, amountMinor: Math.abs(w.difference!.amountMinor) })}`}
@@ -141,7 +210,15 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
                           </>
                         ) : (
                           <span className="muted">
-                            Pay est. {fmt(w.estimatedPay)} · <span className="link">Enter actual pay</span>
+                            Pay est. {fmt(w.estimatedPay)}
+                            {w.expectedDate && ` ~${formatDate(w.expectedDate)}`} ·{' '}
+                            <span className="link">{w.expectedDate ? 'Came' : 'Enter actual pay'}</span>
+                          </span>
+                        )}
+                        {w.laterPay && (
+                          <span className="muted">
+                            <br />
+                            This month's {w.hours} h: est. {fmt(w.laterPay)}, expected ~{formatDate(w.laterPayDate!)}
                           </span>
                         )}
                       </span>
@@ -167,6 +244,10 @@ export function MonthView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Edit
           </dl>
         </section>
       )}
+
+      <button className="btn" onClick={onReport}>
+        {month < todayIso().slice(0, 7) ? 'Month report' : 'Month report so far'} ›
+      </button>
 
       <section>
         <h3 className="section-title">Entries</h3>
