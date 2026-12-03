@@ -8,3 +8,4 @@ export * from './timer';
 export * from './dates';
 export * from './pay';
 export * from './history';
+export * from './calendar';

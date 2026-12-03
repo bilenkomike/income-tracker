@@ -7,9 +7,12 @@ import type {
   IncomeEntry,
   IsoDate,
   Ledger,
+  Note,
+  Planner,
   RateStore,
   RateTable,
   Shift,
+  Todo,
   Workplace,
 } from '../domain';
 
@@ -28,6 +31,8 @@ export class TrackerDb extends Dexie {
   categories!: EntityTable<Category, 'id'>;
   rates!: EntityTable<RateTable, 'date'>;
   settings!: EntityTable<Setting, 'key'>;
+  todos!: EntityTable<Todo, 'id'>;
+  notes!: EntityTable<Note, 'id'>;
 
   constructor(name = 'income-tracker') {
     super(name);
@@ -44,6 +49,8 @@ export class TrackerDb extends Dexie {
     this.version(2).stores({ actualPay: 'id, month, workplaceId' });
     // v3: income and expense categories you can add, rename and delete. Filled on first start (see ensureCategories).
     this.version(3).stores({ categories: 'id, kind' });
+    // v4: to-do list and notes. New tables only, nothing existing changes.
+    this.version(4).stores({ todos: 'id, due', notes: 'id, date, updatedAt' });
   }
 }
 
@@ -60,6 +67,11 @@ export async function loadLedger(d: TrackerDb = db): Promise<Ledger> {
     d.categories.toArray(),
   ]);
   return { workplaces, shifts, actualPay, income, expenses, balances, categories };
+}
+
+export async function loadPlanner(d: TrackerDb = db): Promise<Planner> {
+  const [todos, notes] = await Promise.all([d.todos.toArray(), d.notes.toArray()]);
+  return { todos, notes };
 }
 
 /** Exchange rates cached in IndexedDB so past months work offline. */

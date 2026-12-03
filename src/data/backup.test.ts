@@ -2,7 +2,7 @@ import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
 import { describe, expect, it } from 'vitest';
 import { money } from '../domain';
-import { DexieRateStore, TrackerDb, loadLedger } from './db';
+import { DexieRateStore, TrackerDb, loadLedger, loadPlanner } from './db';
 import { createBackup, ledgerToCsv, parseBackup, restoreBackup } from './backup';
 import { deleteCategory, ensureCategories, renameCategory } from './categories';
 
@@ -140,5 +140,70 @@ describe('upgrade from the version already on the phone', () => {
     expect(l.balances).toHaveLength(1);
     expect((await upgraded.settings.get('runningShift'))?.value).toBeTruthy();
     expect(l.categories!.some((c) => c.kind === 'expense' && c.name === 'Coffee')).toBe(true);
+  });
+});
+
+describe('to-dos and notes', () => {
+  const t = { id: 't', title: 'Call the bank', due: '2026-12-10', done: false, createdAt: '2026-12-01T10:00:00Z' };
+  const n = { id: 'n', text: 'Ask for Saturday off', date: '2026-12-03', createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' };
+
+  it('are in the backup and come back on restore', async () => {
+    const a = sample();
+    await a.todos.add(t);
+    await a.notes.add(n);
+    const text = JSON.stringify(await createBackup(a));
+    const b = sample();
+    await b.todos.add({ ...t, id: 'other' });
+    await restoreBackup(parseBackup(text), b);
+    expect(await loadPlanner(b)).toEqual({ todos: [t], notes: [n] });
+  });
+
+  it('restoring an older backup without them keeps the ones on the device', async () => {
+    const v2 = JSON.stringify({
+      app: 'income-tracker', version: 2, exportedAt: '2026-12-01T00:00:00Z',
+      ledger: { workplaces: [], shifts: [], income: [{ id: 'i', date: '2026-11-04', amount: money(50) }], expenses: [], balances: [], categories: [] },
+    });
+    const d = sample();
+    await d.todos.add(t);
+    await d.notes.add(n);
+    await restoreBackup(parseBackup(v2), d);
+    expect(await loadPlanner(d)).toEqual({ todos: [t], notes: [n] });
+    expect((await loadLedger(d)).income).toHaveLength(1);
+  });
+
+  it('upgrading the database from v3 to v4 keeps every existing entry', async () => {
+    const name = `upgrade-v4-${Math.random()}`;
+    const old = new Dexie(name);
+    old.version(1).stores({
+      workplaces: 'id, name', shifts: 'id, date, workplaceId', income: 'id, date',
+      expenses: 'id, date, category', balances: 'id, date', rates: 'date', settings: 'key',
+    });
+    old.version(2).stores({ actualPay: 'id, month, workplaceId' });
+    old.version(3).stores({ categories: 'id, kind' });
+    await old.open();
+    await old.table('workplaces').add({ id: 'w', name: 'Cafe', hourlyRate: money(10), payDay: 10 });
+    await old.table('shifts').add({ id: 's', workplaceId: 'w', date: '2026-11-02', hours: 8, hourlyRate: money(10), cardTips: money(5), cashTips: money(3) });
+    await old.table('actualPay').add({ id: 'p', workplaceId: 'w', month: '2026-10', amount: money(90), date: '2026-11-05' });
+    await old.table('income').add({ id: 'i', date: '2026-11-04', amount: money(50) });
+    await old.table('expenses').add({ id: 'e', date: '2026-11-03', amount: money(12.5), category: 'Coffee' });
+    await old.table('balances').add({ id: 'b', date: '2026-10-31', amount: money(500) });
+    await old.table('categories').add({ id: 'c', kind: 'expense', name: 'Coffee' });
+    await old.table('settings').add({ key: 'categoriesSeeded', value: true });
+    await old.table('rates').add({ date: '2026-11-02', publishedDate: '2026-11-02', base: 'EUR', rates: { EUR: 1 } });
+    const before = {
+      workplaces: await old.table('workplaces').toArray(), shifts: await old.table('shifts').toArray(),
+      actualPay: await old.table('actualPay').toArray(), income: await old.table('income').toArray(),
+      expenses: await old.table('expenses').toArray(), balances: await old.table('balances').toArray(),
+      categories: await old.table('categories').toArray(),
+    };
+    old.close();
+
+    const upgraded = new TrackerDb(name);
+    expect(await loadLedger(upgraded)).toEqual(before);
+    expect(await upgraded.rates.count()).toBe(1);
+    expect((await upgraded.settings.get('categoriesSeeded'))?.value).toBe(true);
+    expect(await loadPlanner(upgraded)).toEqual({ todos: [], notes: [] });
+    await upgraded.todos.add(t);
+    expect(await upgraded.todos.where('due').equals('2026-12-10').count()).toBe(1);
   });
 });

@@ -11,7 +11,9 @@ Personal income and expense tracker, built as an installable web app (PWA) for i
 - Plain income entries and expenses
 - A currency on every entry: EUR (default), USD, GBP or UAH, converted with the European Central Bank's daily rates from [frankfurter.dev](https://frankfurter.dev), and the Ukrainian hryvnia (UAH) from the [National Bank of Ukraine](https://bank.gov.ua/en/open-data/api-dev)
 - Monthly totals (hourly pay, card tips, cash tips, other income, expenses by category, per restaurant) and a current balance
-- Backup export and restore (JSON) and CSV export for spreadsheets
+- Calendar: each day shows shifts, expected pay days, money in and out, to-dos and notes; tap a day to see it and add a shift, income, expense, to-do or note on that day
+- To-do list with optional due dates (overdue and today highlighted) and simple notes; to-dos and notes with a date show on the calendar
+- Backup export and restore (JSON, includes to-dos and notes) and CSV export for spreadsheets
 - Works offline and installs to the iPhone home screen
 
 ## Development
