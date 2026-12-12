@@ -9,3 +9,4 @@ export * from './dates';
 export * from './pay';
 export * from './history';
 export * from './calendar';
+export * from './shiftLog';
