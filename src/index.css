@@ -239,3 +239,19 @@ button, textarea { color: inherit; }
 .tab-badge { position: absolute; top: -4px; right: -12px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--neg); color: #fff; font-size: 0.65rem; line-height: 16px; font-weight: 700; }
 .tabbar button { white-space: nowrap; }
 .back-link { margin: 10px 16px 0; font-weight: 600; }
+
+/* Shifts */
+.segmented.three { grid-template-columns: repeat(3, 1fr); margin-bottom: 0; }
+.filter-chips { margin-top: 0; }
+.center { text-align: center; }
+.range-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.shift-times { font-variant-numeric: tabular-nums; font-weight: 600; }
+.shift-hours { font-variant-numeric: tabular-nums; font-size: 1.05rem; }
+.shift-tips-line { margin: -4px 4px 0; }
+.month-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.month-title .link-btn { padding: 0; white-space: nowrap; }
+/* iOS draws date inputs wider than their box; keep them inside it. */
+input[type='date'] { -webkit-appearance: none; appearance: none; min-width: 0; display: block; }
+/* Six tabs on a narrow phone. */
+.tabbar button { min-width: 0; font-size: 0.7rem; }
+.tabbar button span { font-size: 1.2rem; }
