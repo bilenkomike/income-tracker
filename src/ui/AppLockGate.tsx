@@ -4,9 +4,13 @@ import {
   PIN_LENGTH,
   checkPasskey,
   finishRecovery,
+  forgetLeft,
   getLock,
   isValidPin,
+  leftRecently,
+  noteLeft,
   noteUnlocked,
+  readLeftAt,
   requestRecovery,
   tryPin,
   type AppLock,
@@ -21,6 +25,8 @@ export function AppLockGate({ children }: { children: ReactNode }) {
   // The app isn't started at all until the first unlock; after that it stays mounted behind the lock screen.
   const [started, setStarted] = useState(false);
   const lockAfterMs = lock?.lockAfterMs;
+  // Read once at the start: set when iOS ended the app in the background while it was unlocked.
+  const [leftAt] = useState(readLeftAt);
 
   const open = () => {
     setUnlocked(true);
@@ -29,6 +35,9 @@ export function AppLockGate({ children }: { children: ReactNode }) {
 
   // With no lock the app is open, so turning the lock on doesn't lock you out of the screen you are on.
   if (lock === null && !unlocked) open();
+  if (lock && !started && leftRecently(leftAt, lock.lockAfterMs)) open();
+
+  useEffect(forgetLeft, []);
 
   useEffect(() => {
     if (lockAfterMs === undefined) return;
@@ -37,11 +46,13 @@ export function AppLockGate({ children }: { children: ReactNode }) {
     const onChange = () => {
       if (document.visibilityState === 'hidden') {
         hiddenAt = Date.now();
+        if (unlocked) noteLeft(hiddenAt);
         // Set directly, not through React, to be drawn before the phone takes its app switcher picture.
         root.classList.add('app-covered');
         return;
       }
-      if (hiddenAt !== undefined && Date.now() - hiddenAt >= lockAfterMs) setUnlocked(false);
+      forgetLeft();
+      if (hiddenAt !== undefined && !leftRecently(hiddenAt, lockAfterMs)) setUnlocked(false);
       hiddenAt = undefined;
       // One frame later, so the lock screen is there before the cover goes.
       requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('app-covered')));
@@ -51,7 +62,7 @@ export function AppLockGate({ children }: { children: ReactNode }) {
       document.removeEventListener('visibilitychange', onChange);
       root.classList.remove('app-covered');
     };
-  }, [lockAfterMs]);
+  }, [lockAfterMs, unlocked]);
 
   if (lock === undefined) return <div className="loading">Loading…</div>;
   const locked = lock !== null && !unlocked;
@@ -74,6 +85,7 @@ function LockScreen({ lock, onUnlock }: { lock: AppLock; onUnlock: () => void })
   const [error, setError] = useState<string>();
   const [now, setNow] = useState(() => Date.now());
   const active = useRef(true);
+  const prompt = useRef<AbortController>(undefined);
 
   useEffect(() => {
     active.current = true;
@@ -85,25 +97,38 @@ function LockScreen({ lock, onUnlock }: { lock: AppLock; onUnlock: () => void })
   }, []);
 
   const show = (next: typeof mode) => {
+    prompt.current?.abort();
     setMode(next);
     setPin('');
     setError(undefined);
   };
 
-  const unlockWithFaceId = async () => {
+  /** `byItself`: asked without a tap. If the phone refuses or it is closed, the button is there, so say nothing. */
+  const unlockWithFaceId = async (byItself = false) => {
     if (!lock.credentialId) return;
-    setBusy(true);
+    prompt.current?.abort();
+    const mine = new AbortController();
+    prompt.current = mine;
     setError(undefined);
-    const ok = await checkPasskey(lock.credentialId);
-    if (!active.current) return;
-    setBusy(false);
+    const ok = await checkPasskey(lock.credentialId, mine.signal);
+    if (!active.current || mine.signal.aborted) return;
     if (!ok) {
-      setError('That didn’t work. Try again, or use your PIN.');
+      if (!byItself) setError('That didn’t work. Try again, or use your PIN.');
       return;
     }
     await noteUnlocked();
     onUnlock();
   };
+
+  // Ask right away when the lock screen appears. iOS 17.4 and later allow this without a tap.
+  const askedByItself = useRef(false);
+  useEffect(() => {
+    if (askedByItself.current || !lock.credentialId || document.visibilityState !== 'visible') return;
+    askedByItself.current = true;
+    unlockWithFaceId(true);
+    // Only when the lock screen appears, not on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const unlockWithPin = async (e: FormEvent) => {
     e.preventDefault();
@@ -131,7 +156,7 @@ function LockScreen({ lock, onUnlock }: { lock: AppLock; onUnlock: () => void })
 
         {mode === 'faceId' && (
           <>
-            <button className="btn primary" onClick={unlockWithFaceId} disabled={busy}>
+            <button className="btn primary" onClick={() => unlockWithFaceId()}>
               Unlock with Face ID
             </button>
             <button className="link-btn" onClick={() => show('pin')}>
