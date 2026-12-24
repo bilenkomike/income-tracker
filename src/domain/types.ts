@@ -97,6 +97,7 @@ export interface Category {
 /**
  * The real hourly pay a restaurant paid for a month, from the payslip.
  * Replaces the estimate (hours x rate) for that restaurant and month; tips stay as entered on the shifts.
+ * When an avans was paid for the month, this is only the rest that came after it.
  */
 export interface ActualPay {
   id: string;
@@ -109,11 +110,30 @@ export interface ActualPay {
   note?: string;
 }
 
+/**
+ * An avans: part of a month's hourly pay that a restaurant paid early. It comes off the pay still to come
+ * for that month, and counts as income and in the balance on the day it was received.
+ */
+export interface Advance {
+  id: string;
+  workplaceId: string;
+  /** The month of work it is part of the pay for. */
+  month: IsoMonth;
+  amount: Money;
+  /** The day it was received; used for the balance and the exchange rate. */
+  date: IsoDate;
+  /** Already counted elsewhere (e.g. in the entered balance): only comes off the pay, never added to income or the balance. */
+  alreadyCounted?: boolean;
+  note?: string;
+}
+
 export interface Ledger {
   workplaces: Workplace[];
   shifts: Shift[];
   /** Optional so older backups and callers keep working. */
   actualPay?: ActualPay[];
+  /** Optional so older backups and callers keep working. */
+  advances?: Advance[];
   income: IncomeEntry[];
   expenses: Expense[];
   balances: BalanceSnapshot[];

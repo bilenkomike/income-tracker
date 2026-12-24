@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import {
+  advancesFor,
   DEFAULT_CURRENCY,
   formatMoney,
   money,
@@ -9,11 +10,14 @@ import {
   localTime,
   expectedPayDate,
   openingDate,
+  payLeft,
   paysNextMonth,
+  sumSame,
   DEFAULT_PAY_DAY,
   shiftMonth,
   shiftTimesOn,
   type ActualPay,
+  type Advance,
   type BalanceSnapshot,
   type Category,
   type CategoryKind,
@@ -44,6 +48,7 @@ export type Editing =
   | { kind: 'workplace'; entry?: Workplace }
   | { kind: 'tips'; entry: Shift }
   | { kind: 'actualPay'; workplaceId: string; month: string; estimate?: Money; entry?: ActualPay }
+  | { kind: 'advance'; workplaceId?: string; date?: string; entry?: Advance }
   | { kind: 'category'; categoryKind: CategoryKind; entry?: Category }
   | { kind: 'todo'; entry?: Todo; due?: string }
   | { kind: 'note'; entry?: Note; date?: string };
@@ -56,6 +61,7 @@ const TITLES: Record<Editing['kind'], string> = {
   workplace: 'Restaurant',
   tips: 'Tips',
   actualPay: 'Pay came',
+  advance: 'Avans',
   category: 'Category',
   todo: 'To-do',
   note: 'Note',
@@ -106,6 +112,14 @@ export function EditorSheet({
         )}
         {editing.kind === 'shift' && (
           <ShiftForm key={editing.entry?.id ?? 'new'} entry={editing.entry} workplaceId={editing.workplaceId} date={editing.date} ledger={ledger} onDone={onClose} onAddWorkplace={() => onEdit({ kind: 'workplace' })} />
+        )}
+        {editing.kind === 'income' && isNew && ledger.workplaces.some((w) => !w.archived) && (
+          <button className="link-btn small avans-link" onClick={() => onEdit({ kind: 'advance', date: editing.date })}>
+            Is it an avans from a restaurant? ›
+          </button>
+        )}
+        {editing.kind === 'advance' && (
+          <AdvanceForm key={editing.entry?.id ?? 'new'} entry={editing.entry} workplaceId={editing.workplaceId} date={editing.date} ledger={ledger} onDone={onClose} />
         )}
         {editing.kind === 'income' && (
           <EntryForm key={editing.entry?.id ?? 'new'} kind="income" entry={editing.entry} date={editing.date} ledger={ledger} onDone={onClose} />
@@ -399,6 +413,9 @@ function ActualPayForm({
     (shifts.length > 0 && shifts.every((s) => s.hourlyRate.currency === shifts[0].hourlyRate.currency)
       ? { amountMinor: shifts.reduce((n, s) => n + shiftPay(s).amountMinor, 0), currency: shifts[0].hourlyRate.currency }
       : undefined);
+  const advances = advancesFor(ledger, workplaceId, month);
+  /** What should still come: the estimate minus the avans. */
+  const left = payLeft(estimate, advances);
   const hours = Math.round(shifts.reduce((n, s) => n + s.hours, 0) * 100) / 100;
   const m = useMoneyState(existing?.amount ?? (estimate ? { amountMinor: 0, currency: estimate.currency } : workplace?.hourlyRate && { amountMinor: 0, currency: workplace.hourlyRate.currency }));
   const [date, setDate] = useState(existing?.date ?? todayIso());
@@ -409,12 +426,13 @@ function ActualPayForm({
 
   const a = parseAmount(m.amount);
   const diff =
-    estimate && a > 0 && m.currency === estimate.currency
-      ? money(a, m.currency).amountMinor - estimate.amountMinor
+    estimate && left && a > 0 && m.currency === estimate.currency
+      ? money(a, m.currency).amountMinor + advances.reduce((n, x) => n + x.amount.amountMinor, 0) - estimate.amountMinor
       : undefined;
 
   const save = async () => {
-    if (!(a > 0)) return setError('Enter the exact amount you got.');
+    // 0 is fine when the avans was all of the pay.
+    if (!(a > 0 || (a === 0 && m.amount.trim() && advances.length > 0))) return setError('Enter the exact amount you got.');
     if (!date) return setError('Pick the day it came.');
     await db.actualPay.put({
       id: existing?.id ?? newId(),
@@ -437,21 +455,28 @@ function ActualPayForm({
         The exact hourly pay <strong>{place}</strong> paid for your {hours > 0 ? `${hours} h ` : ''}in <strong>{monthName(month)}</strong>,
         without tips. It replaces the estimate{paysNextMonth(workplace) ? ` in ${monthName(shiftMonth(month, 1))}` : ''} and goes into your
         balance on the day it came.
+        {advances.length > 0 && <> Enter only what came now, without the avans.</>}
         {expected && !existing && <> Expected around {formatDate(expected)}.</>}
       </p>
       {estimate && (
         <div className="card compare">
           <span className="muted small">Estimated from your shifts</span>
           <strong>{formatMoney(estimate)}</strong>
+          {advances.map((x) => (
+            <span key={x.id} className="small">
+              −{formatMoney(x.amount)} avans, {formatDate(x.date)}
+            </span>
+          ))}
+          {advances.length > 0 && left && <strong>{formatMoney(left)} left to come</strong>}
           {diff !== undefined && (
             <span className={diff < 0 ? 'neg small' : 'pos small'}>
               {diff === 0 ? 'Exactly as estimated' : `${diff > 0 ? '+' : '−'}${formatMoney({ amountMinor: Math.abs(diff), currency: m.currency })} vs estimate`}
               {diff !== 0 && estimate.amountMinor > 0 && ` (${diff > 0 ? '+' : ''}${((diff / estimate.amountMinor) * 100).toFixed(1)}%)`}
             </span>
           )}
-          {!m.amount && (
-            <button type="button" className="link-btn small" onClick={() => m.setAmount(amountText(toMajor(estimate)))}>
-              It was exactly the estimate
+          {!m.amount && left && (
+            <button type="button" className="link-btn small" onClick={() => m.setAmount(amountText(toMajor(left)) || '0')}>
+              It was exactly {advances.length > 0 ? 'what was left' : 'the estimate'}
             </button>
           )}
         </div>
@@ -490,6 +515,108 @@ function ActualPayForm({
       <Field label="Came on">
         <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
       </Field>
+      <Field label="Note">
+        <input value={note} placeholder="Optional" onChange={(e) => setNote(e.target.value)} />
+      </Field>
+    </FormShell>
+  );
+}
+
+/** Avans: part of a month's hourly pay that came early. It comes off the pay still to come for that month. */
+function AdvanceForm({
+  entry,
+  workplaceId: presetPlace,
+  date: presetDate,
+  ledger,
+  onDone,
+}: {
+  entry?: Advance;
+  workplaceId?: string;
+  date?: string;
+  ledger: Ledger;
+  onDone: () => void;
+}) {
+  const places = ledger.workplaces.filter((w) => !w.archived || w.id === entry?.workplaceId || w.id === presetPlace);
+  const lastShift = [...ledger.shifts].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const [workplaceId, setWorkplaceId] = useState(
+    entry?.workplaceId ?? presetPlace ?? places.find((p) => p.id === lastShift?.workplaceId)?.id ?? places[0]?.id ?? '',
+  );
+  const place = places.find((p) => p.id === workplaceId);
+  const m = useMoneyState(entry?.amount ?? (place && { amountMinor: 0, currency: place.hourlyRate.currency }));
+  const [date, setDate] = useState(entry?.date ?? presetDate ?? todayIso());
+  // Until a month is picked, the avans is for the month it came in.
+  const [pickedMonth, setPickedMonth] = useState(entry?.month);
+  const month = pickedMonth ?? date.slice(0, 7);
+  const [alreadyCounted, setAlreadyCounted] = useState(!!entry?.alreadyCounted);
+  const [note, setNote] = useState(entry?.note ?? '');
+  const [error, setError] = useState<string>();
+
+  const a = parseAmount(m.amount);
+  const others = month ? advancesFor(ledger, workplaceId, month).filter((x) => x.id !== entry?.id) : [];
+  const estimate = sumSame(ledger.shifts.filter((s) => s.workplaceId === workplaceId && s.date.startsWith(`${month}-`)).map(shiftPay));
+  const before = estimate && estimate.amountMinor > 0 ? payLeft(estimate, others) : undefined;
+  const left = before && a > 0 && m.currency === before.currency ? { ...before, amountMinor: before.amountMinor - money(a, m.currency).amountMinor } : undefined;
+  const came = (ledger.actualPay ?? []).find((x) => x.workplaceId === workplaceId && x.month === month);
+
+  const save = async () => {
+    if (!workplaceId) return setError('Pick a restaurant.');
+    if (!(a > 0)) return setError('Enter an amount above 0.');
+    if (!date) return setError('Pick the day it came.');
+    if (!/^\d{4}-\d{2}$/.test(month)) return setError('Pick the month it is part of the pay for.');
+    await db.advances.put({
+      id: entry?.id ?? newId(),
+      workplaceId,
+      month,
+      amount: money(a, m.currency),
+      date,
+      alreadyCounted: alreadyCounted || undefined,
+      note: note.trim() || undefined,
+    });
+    onDone();
+  };
+
+  return (
+    <FormShell onSubmit={save} error={error} onDelete={entry ? async () => (await db.advances.delete(entry.id), onDone()) : undefined}>
+      <Field label="Restaurant">
+        <select value={workplaceId} onChange={(e) => setWorkplaceId(e.target.value)}>
+          {places.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <MoneyField label="Avans" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
+      <div className="range-row">
+        <Field label="Came on">
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+        <Field label="For work in">
+          <input type="month" value={month} onChange={(e) => setPickedMonth(e.target.value)} />
+        </Field>
+      </div>
+      <label className="check">
+        <input type="checkbox" checked={alreadyCounted} onChange={(e) => setAlreadyCounted(e.target.checked)} />
+        I already have it: only take it off the pay, don’t add it to income
+      </label>
+      <div className="card compare">
+        <span className="small">
+          {alreadyCounted ? 'Your income and balance stay the same.' : 'Added to your income and balance on the day it came.'}
+          {!came && month && ` It comes off your ${monthName(month, false)} pay.`}
+        </span>
+        {left && !came && (
+          <span className="small">
+            {left.amountMinor >= 0
+              ? `Left to come so far: about ${formatMoney(left)}`
+              : `That is ${formatMoney({ ...left, amountMinor: -left.amountMinor })} more than you have earned there so far`}
+          </span>
+        )}
+        {came && month && (
+          <span className="small neg">
+            {monthName(month, false)} pay is already entered as {formatMoney(came.amount)}. If that includes this avans, lower it to what came after the avans.
+          </span>
+        )}
+      </div>
       <Field label="Note">
         <input value={note} placeholder="Optional" onChange={(e) => setNote(e.target.value)} />
       </Field>

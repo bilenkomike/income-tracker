@@ -1,5 +1,5 @@
 import { dayInMonth, shiftMonth } from './dates';
-import type { ActualPay, IsoDate, IsoMonth, Ledger, Money, Shift, Workplace } from './types';
+import type { ActualPay, Advance, IsoDate, IsoMonth, Ledger, Money, Shift, Workplace } from './types';
 
 /** Pay for one shift in the shift's own currency: hours x hourly rate, rounded to the cent. */
 export function shiftPay(shift: Shift): Money {
@@ -97,6 +97,28 @@ export function payItems(ledger: Ledger): PayItem[] {
     });
   }
   return items;
+}
+
+/** The avans paid for one restaurant's work month, oldest first. */
+export function advancesFor(ledger: Ledger, workplaceId: string, workMonth: IsoMonth): Advance[] {
+  return (ledger.advances ?? [])
+    .filter((a) => a.workplaceId === workplaceId && a.month === workMonth)
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** The avans that count as income and in the balance (all but the ones marked as already counted). */
+export function countedAdvances(ledger: Ledger): Advance[] {
+  return (ledger.advances ?? []).filter((a) => !a.alreadyCounted);
+}
+
+/**
+ * What is left of `pay` after the avans, never below zero.
+ * Undefined when the currencies differ and it can't be worked out without exchange rates.
+ */
+export function payLeft(pay: Money | undefined, advances: Advance[]): Money | undefined {
+  if (!pay || advances.some((a) => a.amount.currency !== pay.currency)) return undefined;
+  const taken = advances.reduce((n, a) => n + a.amount.amountMinor, 0);
+  return { ...pay, amountMinor: Math.max(0, pay.amountMinor - taken) };
 }
 
 /** Hourly pay still expected (not came yet) from restaurants that pay next month, per restaurant and work month. */

@@ -69,6 +69,16 @@ export function ReportView({
             <dt>Hourly pay</dt>
             <dd>{fmt(s.shiftPay)}</dd>
             {s.byWorkplace
+              .filter((w) => w.advances.amountMinor > 0)
+              .map((w) => (
+                <div key={`avans-${w.workplaceId}`} className="line-group">
+                  <dt className="sub">
+                    {w.name} · avans<span className="tag ok">came</span>
+                  </dt>
+                  <dd className="sub">{fmt(w.advances)}</dd>
+                </div>
+              ))}
+            {s.byWorkplace
               .filter((w) => w.pay.amountMinor > 0)
               .map((w) => (
                 <div key={w.workplaceId} className="line-group">
@@ -82,6 +92,7 @@ export function ReportView({
                     ) : (
                       <span className="tag">estimate</span>
                     )}
+                    {w.advanceTaken.amountMinor > 0 && <span> after {fmt(w.advanceTaken)} avans</span>}
                     {w.difference && w.difference.amountMinor !== 0 && (
                       <span className={w.difference.amountMinor < 0 ? 'neg' : 'pos'}> {signed(w.difference)} vs est.</span>
                     )}

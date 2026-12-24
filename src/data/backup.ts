@@ -3,10 +3,10 @@ import { seedCategories } from './categories';
 import { db, loadLedger, loadPlanner, type TrackerDb } from './db';
 
 /**
- * 2: restaurants' pay day and the category list. 3: to-dos and notes.
+ * 2: restaurants' pay day and the category list. 3: to-dos and notes. 4: avans.
  * Older backups still restore; they have no to-dos or notes, so the ones on the device are kept.
  */
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 4;
 
 export interface Backup {
   app: 'income-tracker';
@@ -43,6 +43,7 @@ export function parseBackup(text: string): Backup {
       workplaces: l.workplaces ?? [],
       shifts: l.shifts ?? [],
       actualPay: l.actualPay ?? [],
+      advances: l.advances ?? [],
       income: l.income ?? [],
       expenses: l.expenses ?? [],
       balances: l.balances ?? [],
@@ -59,7 +60,7 @@ export function parseBackup(text: string): Backup {
  */
 export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<void> {
   const { ledger } = backup;
-  const tables = [d.workplaces, d.shifts, d.actualPay, d.income, d.expenses, d.balances, d.categories, d.settings, d.todos, d.notes];
+  const tables = [d.workplaces, d.shifts, d.actualPay, d.advances, d.income, d.expenses, d.balances, d.categories, d.settings, d.todos, d.notes];
   await d.transaction('rw', tables, async () => {
     if (backup.todos) {
       await d.todos.clear();
@@ -73,6 +74,7 @@ export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<
       d.workplaces.clear(),
       d.shifts.clear(),
       d.actualPay.clear(),
+      d.advances.clear(),
       d.income.clear(),
       d.expenses.clear(),
       d.balances.clear(),
@@ -82,6 +84,7 @@ export async function restoreBackup(backup: Backup, d: TrackerDb = db): Promise<
       d.workplaces.bulkAdd(ledger.workplaces),
       d.shifts.bulkAdd(ledger.shifts),
       d.actualPay.bulkAdd(ledger.actualPay ?? []),
+      d.advances.bulkAdd(ledger.advances ?? []),
       d.income.bulkAdd(ledger.income),
       d.expenses.bulkAdd(ledger.expenses),
       d.balances.bulkAdd(ledger.balances),
@@ -113,6 +116,10 @@ export function ledgerToCsv(ledger: Ledger): string {
   }
   for (const a of ledger.actualPay ?? []) {
     push(a.date, 'actual pay', names.get(a.workplaceId) ?? '', `pay for ${a.month}${a.note ? ` (${a.note})` : ''}`, '', a.amount);
+  }
+  for (const a of ledger.advances ?? []) {
+    const about = `part of the pay for ${a.month}${a.alreadyCounted ? ', not added to income' : ''}${a.note ? ` (${a.note})` : ''}`;
+    push(a.date, 'avans', names.get(a.workplaceId) ?? '', about, '', a.amount);
   }
   for (const i of ledger.income) push(i.date, 'income', i.category ?? '', i.description ?? '', '', i.amount);
   for (const e of ledger.expenses) {

@@ -1,4 +1,4 @@
-import { expectedPay, formatMoney, inMonth, paysNextMonth, shiftPay, shiftsAwaitingTips, sumSame, todayIso, type Ledger } from '../domain';
+import { advancesFor, expectedPay, formatMoney, inMonth, payLeft, paysNextMonth, shiftPay, shiftsAwaitingTips, sumSame, todayIso, type Ledger } from '../domain';
 import { Icon, PlaceAvatar } from './bits';
 import type { Editing } from './forms';
 import { formatDate, formatDay, monthName, shiftMonth } from './hooks';
@@ -44,7 +44,8 @@ export function NeedsAttention({ ledger, onEdit, onTipsToAdd }: { ledger: Ledger
       <ul className="rows">
         {due.map((e) => {
           const hours = Math.round(e.shifts.reduce((n, s) => n + s.hours, 0) * 100) / 100;
-          const est = sumSame(e.shifts.map(shiftPay));
+          const advances = advancesFor(ledger, e.workplaceId, e.workMonth);
+          const est = payLeft(sumSame(e.shifts.map(shiftPay)), advances);
           return (
             <li key={`${e.workplaceId}-${e.workMonth}`} className="entry static">
               <PlaceAvatar id={e.workplaceId} places={ledger.workplaces} />
@@ -54,7 +55,7 @@ export function NeedsAttention({ ledger, onEdit, onTipsToAdd }: { ledger: Ledger
                   {est ? `Est. ${formatMoney(est)}` : `${hours} h`}, due ~{formatDay(e.date)}
                 </span>
                 <span className="muted small">
-                  {monthName(e.workMonth, false)}, {hours} h
+                  {monthName(e.workMonth, false)}, {hours} h{advances.length > 0 && ', avans taken off'}
                 </span>
               </span>
               <button className="btn primary came-btn" onClick={() => onEdit({ kind: 'actualPay', workplaceId: e.workplaceId, month: e.workMonth })}>
