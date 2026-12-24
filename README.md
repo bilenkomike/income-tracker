@@ -14,6 +14,7 @@ Personal income and expense tracker, built as an installable web app (PWA) for i
 - Calendar: each day shows shifts, expected pay days, money in and out, to-dos and notes; tap a day to see it and add a shift, income, expense, to-do or note on that day
 - To-do list with optional due dates (overdue and today highlighted) and simple notes; to-dos and notes with a date show on the calendar
 - Backup export and restore (JSON, includes to-dos and notes) and CSV export for spreadsheets
+- Optional Face ID lock (Settings) with a backup PIN, checked on the device with no server. It is a screen lock, not encryption: the stored data and exported backups are not encrypted. If Face ID and the PIN are both lost, the lock can be removed after a 24-hour wait and the data stays
 - Works offline and installs to the iPhone home screen
 
 ## Development
