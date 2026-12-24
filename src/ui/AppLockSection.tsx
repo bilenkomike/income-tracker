@@ -40,6 +40,8 @@ export function AppLockSection() {
               <option value={0}>Right away</option>
               <option value={60_000}>1 minute</option>
               <option value={300_000}>5 minutes</option>
+              <option value={900_000}>15 minutes</option>
+              <option value={3_600_000}>1 hour</option>
             </select>
           </Field>
           <button

@@ -6,6 +6,7 @@ import {
   getLock,
   getPasskeyUserId,
   isValidPin,
+  leftRecently,
   noteUnlocked,
   requestRecovery,
   setLockAfter,
@@ -80,6 +81,14 @@ describe('app lock', () => {
 
   it('reuses the passkey owner id, so turning it on again replaces the passkey', async () => {
     expect(await getPasskeyUserId(d)).toEqual(await getPasskeyUserId(d));
+  });
+
+  it('opens without asking only within the chosen time after leaving', () => {
+    expect(leftRecently(undefined, 60_000, T)).toBe(false);
+    expect(leftRecently(T - 59_000, 60_000, T)).toBe(true);
+    expect(leftRecently(T - 60_000, 60_000, T)).toBe(false);
+    expect(leftRecently(T, 0, T)).toBe(false);
+    expect(leftRecently(T + 5000, 60_000, T)).toBe(false);
   });
 
   it('wants a 6-digit PIN', () => {

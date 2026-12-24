@@ -97,6 +97,43 @@ export async function finishRecovery(now = Date.now(), d: TrackerDb = db): Promi
   return true;
 }
 
+const LEFT_KEY = 'appLockLeftAt';
+
+/**
+ * Remembers when the unlocked app went to the background. iOS often ends a web app soon after you leave it,
+ * and without this every such restart would lock the app before the chosen time. localStorage, because it is
+ * written at once, while an IndexedDB write may not finish before the app is stopped.
+ */
+export function noteLeft(now = Date.now()) {
+  try {
+    localStorage.setItem(LEFT_KEY, String(now));
+  } catch {
+    // Without storage the app only locks sooner.
+  }
+}
+
+/** When the app was last left unlocked, if it hasn't been opened since. */
+export function readLeftAt(): number | undefined {
+  try {
+    return Number(localStorage.getItem(LEFT_KEY)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function forgetLeft() {
+  try {
+    localStorage.removeItem(LEFT_KEY);
+  } catch {
+    // Nothing was stored.
+  }
+}
+
+/** True while the app may still open without asking. A clock set back counts as too long. */
+export function leftRecently(leftAt: number | undefined, lockAfterMs: number, now = Date.now()): boolean {
+  return leftAt !== undefined && now >= leftAt && now - leftAt < lockAfterMs;
+}
+
 /** True when this device has Face ID, Touch ID or a similar built-in check that a web app can use. */
 export async function canUseBiometrics(): Promise<boolean> {
   try {
@@ -140,9 +177,10 @@ export async function createPasskey(userId: Uint8Array<ArrayBuffer>): Promise<Ui
  * Asks for Face ID. True only when the phone says it verified the person.
  * The signature isn't checked: with no server, anyone able to forge the answer could also skip this code.
  */
-export async function checkPasskey(credentialId: Uint8Array<ArrayBuffer>): Promise<boolean> {
+export async function checkPasskey(credentialId: Uint8Array<ArrayBuffer>, signal?: AbortSignal): Promise<boolean> {
   try {
     const credential = await navigator.credentials.get({
+      signal,
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         allowCredentials: [{ type: 'public-key', id: credentialId, transports: ['internal'] }],
