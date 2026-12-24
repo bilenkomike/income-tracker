@@ -199,11 +199,58 @@ describe('to-dos and notes', () => {
     old.close();
 
     const upgraded = new TrackerDb(name);
-    expect(await loadLedger(upgraded)).toEqual(before);
+    expect(await loadLedger(upgraded)).toEqual({ ...before, advances: [] });
     expect(await upgraded.rates.count()).toBe(1);
     expect((await upgraded.settings.get('categoriesSeeded'))?.value).toBe(true);
     expect(await loadPlanner(upgraded)).toEqual({ todos: [], notes: [] });
     await upgraded.todos.add(t);
     expect(await upgraded.todos.where('due').equals('2026-12-10').count()).toBe(1);
+  });
+});
+
+describe('avans', () => {
+  const v = { id: 'v', workplaceId: 'w', month: '2026-12', amount: money(200), date: '2026-12-20', alreadyCounted: true };
+
+  it('is in the backup, comes back on restore and is in the CSV', async () => {
+    const a = sample();
+    await a.workplaces.add({ id: 'w', name: 'Cafe', hourlyRate: money(10) });
+    await a.advances.add(v);
+    const b = sample();
+    await restoreBackup(parseBackup(JSON.stringify(await createBackup(a))), b);
+    const l = await loadLedger(b);
+    expect(l.advances).toEqual([v]);
+    expect(ledgerToCsv(l)).toContain('2026-12-20,avans,Cafe,"part of the pay for 2026-12, not added to income",,200,EUR,2026-12-20');
+  });
+
+  it('upgrading the database from v4 to v5 keeps every existing entry', async () => {
+    const name = `upgrade-v5-${Math.random()}`;
+    const old = new Dexie(name);
+    old.version(1).stores({
+      workplaces: 'id, name', shifts: 'id, date, workplaceId', income: 'id, date',
+      expenses: 'id, date, category', balances: 'id, date', rates: 'date', settings: 'key',
+    });
+    old.version(2).stores({ actualPay: 'id, month, workplaceId' });
+    old.version(3).stores({ categories: 'id, kind' });
+    old.version(4).stores({ todos: 'id, due', notes: 'id, date, updatedAt' });
+    await old.open();
+    const rows = {
+      workplaces: { id: 'w', name: 'Cafe', hourlyRate: money(10), payDay: 10 },
+      shifts: { id: 's', workplaceId: 'w', date: '2026-11-02', hours: 8, hourlyRate: money(10), cardTips: money(5), cashTips: money(3) },
+      actualPay: { id: 'p', workplaceId: 'w', month: '2026-10', amount: money(90), date: '2026-11-05' },
+      income: { id: 'i', date: '2026-11-04', amount: money(50) },
+      expenses: { id: 'e', date: '2026-11-03', amount: money(12.5), category: 'Coffee' },
+      balances: { id: 'b', date: '2026-10-31', amount: money(500) },
+      categories: { id: 'c', kind: 'expense', name: 'Coffee' },
+      todos: { id: 't', title: 'Call', done: false, createdAt: '2026-12-01T10:00:00Z' },
+      notes: { id: 'n', text: 'Hi', createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' },
+      settings: { key: 'categoriesSeeded', value: true },
+      rates: { date: '2026-11-02', publishedDate: '2026-11-02', base: 'EUR', rates: { EUR: 1 } },
+    };
+    for (const [table, row] of Object.entries(rows)) await old.table(table).add(row);
+    old.close();
+
+    const upgraded = new TrackerDb(name);
+    for (const [table, row] of Object.entries(rows)) expect(await upgraded.table(table).toArray()).toEqual([row]);
+    expect((await loadLedger(upgraded)).advances).toEqual([]);
   });
 });

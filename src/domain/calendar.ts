@@ -1,6 +1,6 @@
 import { lastDayOfMonth } from './dates';
 import { expectedPay } from './pay';
-import type { ActualPay, BalanceSnapshot, Expense, IncomeEntry, IsoDate, IsoMonth, Ledger, Note, Planner, Shift, Todo } from './types';
+import type { ActualPay, Advance, BalanceSnapshot, Expense, IncomeEntry, IsoDate, IsoMonth, Ledger, Note, Planner, Shift, Todo } from './types';
 
 /** Everything that happens on one day, for the calendar. */
 export interface CalendarDay {
@@ -10,6 +10,8 @@ export interface CalendarDay {
   payExpected: { workplaceId: string; workMonth: IsoMonth; shifts: Shift[] }[];
   /** Hourly pay that came that day. */
   payCame: ActualPay[];
+  /** Avans received that day. */
+  advances: Advance[];
   income: IncomeEntry[];
   expenses: Expense[];
   balances: BalanceSnapshot[];
@@ -22,6 +24,7 @@ const emptyDay = (date: IsoDate): CalendarDay => ({
   shifts: [],
   payExpected: [],
   payCame: [],
+  advances: [],
   income: [],
   expenses: [],
   balances: [],
@@ -31,7 +34,7 @@ const emptyDay = (date: IsoDate): CalendarDay => ({
 
 export function isEmptyDay(d: CalendarDay): boolean {
   return (
-    d.shifts.length + d.payExpected.length + d.payCame.length + d.income.length + d.expenses.length +
+    d.shifts.length + d.payExpected.length + d.payCame.length + d.advances.length + d.income.length + d.expenses.length +
       d.balances.length + d.todos.length + d.notes.length ===
     0
   );
@@ -50,6 +53,7 @@ export function calendarMonth(ledger: Ledger, planner: Planner, month: IsoMonth)
   for (const s of ledger.shifts) at(s.date)?.shifts.push(s);
   for (const p of expectedPay(ledger)) at(p.date)?.payExpected.push({ workplaceId: p.workplaceId, workMonth: p.workMonth, shifts: p.shifts });
   for (const a of ledger.actualPay ?? []) at(a.date)?.payCame.push(a);
+  for (const a of ledger.advances ?? []) at(a.date)?.advances.push(a);
   for (const i of ledger.income) at(i.date)?.income.push(i);
   for (const e of ledger.expenses) at(e.date)?.expenses.push(e);
   for (const b of ledger.balances) at(b.date)?.balances.push(b);

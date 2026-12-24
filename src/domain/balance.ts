@@ -1,7 +1,7 @@
 import { convert } from './convert';
 import { DEFAULT_CURRENCY } from './money';
 import type { RateProvider } from './rates';
-import { payItems } from './pay';
+import { countedAdvances, payItems } from './pay';
 import type { BalanceSnapshot, CurrencyCode, IsoDate, Ledger, Money, RateTable } from './types';
 
 export interface CurrentBalance {
@@ -13,6 +13,7 @@ export interface CurrentBalance {
   /** incomeSince split up, so the balance can be checked by hand. */
   tipsSince: Money;
   payReceivedSince: Money;
+  advancesSince: Money;
   otherIncomeSince: Money;
   expensesSince: Money;
   balance: Money;
@@ -30,7 +31,7 @@ export function latestSnapshot(ledger: Ledger, asOf: IsoDate): BalanceSnapshot |
 /** Every money amount after the snapshot date up to `asOf`, tagged as in or out. */
 function flowsAfter(ledger: Ledger, after: IsoDate | undefined, asOf: IsoDate) {
   const inRange = (d: IsoDate) => (after === undefined || d > after) && d <= asOf;
-  type Kind = 'tips' | 'pay' | 'other' | 'expense';
+  type Kind = 'tips' | 'pay' | 'advance' | 'other' | 'expense';
   const flows: { date: IsoDate; rateDate: IsoDate; amount: Money; kind: Kind }[] = [];
   const add = (date: IsoDate, amount: Money, kind: Kind, rateDate = date) => {
     if (inRange(date)) flows.push({ date, rateDate, amount, kind });
@@ -42,6 +43,7 @@ function flowsAfter(ledger: Ledger, after: IsoDate | undefined, asOf: IsoDate) {
   // Hourly pay only once it came (the exact amount, on the day it came). An estimate (hours x rate)
   // is not money you have yet.
   for (const p of payItems(ledger)) if (p.inBalance) add(p.date, p.amount, 'pay', p.rateDate);
+  for (const a of countedAdvances(ledger)) add(a.date, a.amount, 'advance');
   for (const i of ledger.income) add(i.date, i.amount, 'other');
   for (const e of ledger.expenses) add(e.date, e.amount, 'expense');
   return flows;
@@ -61,9 +63,9 @@ export function currentBalance(
     m.currency === currency ? m.amountMinor : convert(m, currency, ratesByDate(date)).amountMinor;
   const from = latestSnapshot(ledger, asOf);
   const starting = from ? to(from.amount, from.date) : 0;
-  const sum = { tips: 0, pay: 0, other: 0, expense: 0 };
+  const sum = { tips: 0, pay: 0, advance: 0, other: 0, expense: 0 };
   for (const f of flowsAfter(ledger, from?.date, asOf)) sum[f.kind] += to(f.amount, f.rateDate);
-  const inc = sum.tips + sum.pay + sum.other;
+  const inc = sum.tips + sum.pay + sum.advance + sum.other;
   const out = sum.expense;
   const m = (amountMinor: number): Money => ({ amountMinor, currency });
   return {
@@ -73,6 +75,7 @@ export function currentBalance(
     incomeSince: m(inc),
     tipsSince: m(sum.tips),
     payReceivedSince: m(sum.pay),
+    advancesSince: m(sum.advance),
     otherIncomeSince: m(sum.other),
     expensesSince: m(out),
     balance: m(starting + inc - out),

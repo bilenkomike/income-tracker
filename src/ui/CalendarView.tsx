@@ -1,10 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
+  advancesFor,
   calendarMonth,
   formatMoney,
   inMonth,
   isEmptyDay,
   monthGrid,
+  payLeft,
   shiftPay,
   todayIso,
   type CalendarDay,
@@ -32,7 +34,7 @@ function Dots({ day }: { day: CalendarDay }) {
   const dots = [
     day.shifts.length > 0 && 'shift',
     day.payExpected.length > 0 && 'pay',
-    (day.income.length > 0 || day.payCame.length > 0) && 'in',
+    (day.income.length > 0 || day.payCame.length > 0 || day.advances.length > 0) && 'in',
     day.expenses.length > 0 && 'out',
     openTodos > 0 && 'todo',
     day.notes.length > 0 && 'note',
@@ -51,6 +53,7 @@ function describeDay(day: CalendarDay) {
     day.shifts.length && `${day.shifts.length} shift${day.shifts.length > 1 ? 's' : ''}`,
     day.payExpected.length && 'pay expected',
     day.payCame.length && 'pay came',
+    day.advances.length && 'avans',
     day.income.length && 'income',
     day.expenses.length && `${day.expenses.length} expense${day.expenses.length > 1 ? 's' : ''}`,
     day.todos.length && `${day.todos.length} to-do`,
@@ -167,7 +170,7 @@ export function CalendarView({
                   {names.get(p.workplaceId) ?? 'Restaurant'} pay expected
                   <span className="muted small"> · {monthName(p.workMonth, false)} hours · tap when it came</span>
                 </span>
-                <span className="muted small">~{formatMoney(estimate(p.shifts)!)}</span>
+                <span className="muted small">~{formatMoney(payLeft(estimate(p.shifts), advancesFor(ledger, p.workplaceId, p.workMonth)) ?? estimate(p.shifts)!)}</span>
               </button>
             </li>
           ))}
@@ -179,6 +182,24 @@ export function CalendarView({
                   {names.get(a.workplaceId) ?? 'Restaurant'} pay came<span className="muted small"> · {monthName(a.month, false)} hours</span>
                 </span>
                 <span className="pos">+{formatMoney(a.amount)}</span>
+              </button>
+            </li>
+          ))}
+          {day.advances.map((a) => (
+            <li key={a.id}>
+              <button className="day-item" onClick={() => onEdit({ kind: 'advance', entry: a })}>
+                <PlaceAvatar id={a.workplaceId} places={ledger.workplaces} />
+                <span className="grow">
+                  {names.get(a.workplaceId) ?? 'Restaurant'} avans
+                  <span className="muted small">
+                    {' '}
+                    · part of {monthName(a.month, false)} pay{a.alreadyCounted && ', not added to income'}
+                  </span>
+                </span>
+                <span className={a.alreadyCounted ? 'muted' : 'pos'}>
+                  {!a.alreadyCounted && '+'}
+                  {formatMoney(a.amount)}
+                </span>
               </button>
             </li>
           ))}

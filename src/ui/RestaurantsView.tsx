@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  advancesFor,
   DEFAULT_PAY_DAY,
   expectedPayDate,
   formatMoney,
@@ -88,6 +89,7 @@ function PlaceCard({ ledger, workplace: w, open, onOpen }: { ledger: Ledger; wor
   const month = todayIso().slice(0, 7);
   const log = shiftLog(ledger, { workplaceId: w.id, from: `${month}-01`, to: lastDayOfMonth(month) });
   const payDate = expectedPayDate(w, month);
+  const advances = advancesFor(ledger, w.id, month);
   return (
     <button className="place-card" style={{ background: placeColor(w.id, ledger.workplaces) }} aria-pressed={open} onClick={onOpen}>
       <span className="place-card-top">
@@ -102,6 +104,7 @@ function PlaceCard({ ledger, workplace: w, open, onOpen }: { ledger: Ledger; wor
           </span>
           <span className="small place-card-side">
             <span>{log.hours} h</span>
+            {advances.length > 0 && <span>Avans {fmt(sumSame(advances.map((a) => a.amount)))}</span>}
             <span>{payDate ? `Pay ~${formatDay(payDate)}` : 'Paid the same month'}</span>
           </span>
         </span>
@@ -126,7 +129,7 @@ function RestaurantDetail({
   const shifts = history.flatMap((m) => m.shifts);
   const hours = Math.round(shifts.reduce((n, s) => n + s.hours, 0) * 100) / 100;
   const tips = sumSame(shifts.flatMap((s) => [s.cardTips, s.cashTips]).filter((t) => t.amountMinor !== 0));
-  const came = sumSame(history.flatMap((m) => (m.actual ? [m.actual.amount] : [])));
+  const came = sumSame(history.flatMap((m) => [...m.advances, ...(m.actual ? [m.actual] : [])].map((x) => x.amount)));
 
   return (
     <>
@@ -159,9 +162,14 @@ function RestaurantDetail({
       </section>
 
       {!w.archived && (
-        <button className="btn soft" onClick={() => onEdit({ kind: 'shift', workplaceId: w.id })}>
-          <Icon name="plus" size={20} /> Add a shift
-        </button>
+        <div className="place-actions">
+          <button className="btn soft" onClick={() => onEdit({ kind: 'shift', workplaceId: w.id })}>
+            <Icon name="plus" size={20} /> Shift
+          </button>
+          <button className="btn soft" onClick={() => onEdit({ kind: 'advance', workplaceId: w.id })}>
+            <Icon name="plus" size={20} /> Avans
+          </button>
+        </div>
       )}
 
       {history.length === 0 && <p className="empty muted">No shifts here yet.</p>}
@@ -185,21 +193,37 @@ function RestaurantDetail({
               )}
             </h3>
             <ul className="entries">
+              {m.advances.map((a) => (
+                <li key={a.id}>
+                  <button className="entry" onClick={() => onEdit({ kind: 'advance', entry: a })}>
+                    <span className="entry-main">
+                      <span className="entry-title">Avans</span>
+                      <span className="muted small">
+                        Came {formatDate(a.date)}
+                        {a.alreadyCounted && ', not added to income'}
+                      </span>
+                      {a.note && <span className="muted small">{a.note}</span>}
+                    </span>
+                    <span className={`entry-amount${a.alreadyCounted ? ' muted' : ' pos'}`}>{formatMoney(a.amount)}</span>
+                  </button>
+                </li>
+              ))}
               <li>
                 <button
                   className="entry"
                   onClick={() => onEdit({ kind: 'actualPay', workplaceId: w.id, month: m.month, estimate: m.estimatedPay, entry: m.actual })}
                 >
                   <span className="entry-main">
-                    <span className="entry-title">Hourly pay</span>
+                    <span className="entry-title">{m.advances.length > 0 ? 'Rest of the pay' : 'Hourly pay'}</span>
                     <span className="muted small">
                       {m.actual ? `Came ${formatDate(m.actual.date)}, est. ${fmt(m.estimatedPay)}` : m.expectedDate ? `Expected ~${formatDate(m.expectedDate)}` : 'Estimate'}
                     </span>
-                    {m.actual && m.estimatedPay && m.estimatedPay.amountMinor > 0 && m.actual.amount.currency === m.estimatedPay.currency && (
+                    {!m.actual && m.advances.length > 0 && <span className="muted small">Est. {fmt(m.estimatedPay)} minus avans</span>}
+                    {m.actual && m.advances.length === 0 && m.estimatedPay && m.estimatedPay.amountMinor > 0 && m.actual.amount.currency === m.estimatedPay.currency && (
                       <span className="muted small">{signed(m.actual.amount.amountMinor - m.estimatedPay.amountMinor, m.actual.amount.currency)} vs estimate</span>
                     )}
                   </span>
-                  <span className={`entry-amount${m.actual ? ' pos' : ''}`}>{m.actual ? formatMoney(m.actual.amount) : fmt(m.estimatedPay)}</span>
+                  <span className={`entry-amount${m.actual ? ' pos' : ''}`}>{m.actual ? formatMoney(m.actual.amount) : fmt(m.estimatedLeft)}</span>
                   {!m.actual && <span className="pill solid">Came</span>}
                 </button>
               </li>

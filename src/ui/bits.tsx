@@ -96,6 +96,12 @@ export function BalanceLines({ balance: b, startLabel, endLabel }: { balance: Cu
       <dd>{fmt(b.starting)}</dd>
       <dt>Hourly pay that came</dt>
       <dd className={b.payReceivedSince.amountMinor > 0 ? 'pos' : undefined}>{signed(b.payReceivedSince)}</dd>
+      {b.advancesSince.amountMinor > 0 && (
+        <>
+          <dt>Avans</dt>
+          <dd className="pos">{signed(b.advancesSince)}</dd>
+        </>
+      )}
       <dt>Tips</dt>
       <dd className={b.tipsSince.amountMinor > 0 ? 'pos' : undefined}>{signed(b.tipsSince)}</dd>
       <dt>Other income</dt>

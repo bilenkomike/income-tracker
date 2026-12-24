@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type {
   ActualPay,
+  Advance,
   BalanceSnapshot,
   Category,
   Expense,
@@ -25,6 +26,7 @@ export class TrackerDb extends Dexie {
   workplaces!: EntityTable<Workplace, 'id'>;
   shifts!: EntityTable<Shift, 'id'>;
   actualPay!: EntityTable<ActualPay, 'id'>;
+  advances!: EntityTable<Advance, 'id'>;
   income!: EntityTable<IncomeEntry, 'id'>;
   expenses!: EntityTable<Expense, 'id'>;
   balances!: EntityTable<BalanceSnapshot, 'id'>;
@@ -51,22 +53,25 @@ export class TrackerDb extends Dexie {
     this.version(3).stores({ categories: 'id, kind' });
     // v4: to-do list and notes. New tables only, nothing existing changes.
     this.version(4).stores({ todos: 'id, due', notes: 'id, date, updatedAt' });
+    // v5: avans (part of the hourly pay paid early). New table only, nothing existing changes.
+    this.version(5).stores({ advances: 'id, date, month, workplaceId' });
   }
 }
 
 export const db = new TrackerDb();
 
 export async function loadLedger(d: TrackerDb = db): Promise<Ledger> {
-  const [workplaces, shifts, actualPay, income, expenses, balances, categories] = await Promise.all([
+  const [workplaces, shifts, actualPay, advances, income, expenses, balances, categories] = await Promise.all([
     d.workplaces.toArray(),
     d.shifts.toArray(),
     d.actualPay.toArray(),
+    d.advances.toArray(),
     d.income.toArray(),
     d.expenses.toArray(),
     d.balances.toArray(),
     d.categories.toArray(),
   ]);
-  return { workplaces, shifts, actualPay, income, expenses, balances, categories };
+  return { workplaces, shifts, actualPay, advances, income, expenses, balances, categories };
 }
 
 export async function loadPlanner(d: TrackerDb = db): Promise<Planner> {
