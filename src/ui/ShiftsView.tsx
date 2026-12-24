@@ -9,16 +9,19 @@ import {
   type Money,
   type Shift,
 } from '../domain';
+import { Icon, MonthNav, PlaceAvatar } from './bits';
 import type { Editing } from './forms';
 import { toShiftFilter, type ShiftsFilter } from './shiftsFilter';
 import { formatDate, monthName } from './hooks';
 
 const fmt = (m?: Money) => (m ? formatMoney(m) : 'mixed currencies');
 
+/** "+€25.00 tips"; card and cash apart when they are in different currencies. */
 function tipsText(s: Shift) {
-  const parts = [s.cardTips.amountMinor && `card ${formatMoney(s.cardTips)}`, s.cashTips.amountMinor && `cash ${formatMoney(s.cashTips)}`].filter(Boolean);
-  if (parts.length) return `tips ${parts.join(' + ')}`;
-  return s.tipsPending ? 'tips to add' : '';
+  const list = [s.cardTips, s.cashTips].filter((t) => t.amountMinor !== 0);
+  if (list.length === 0) return '';
+  const total = sumSame(list);
+  return `+${total ? formatMoney(total) : list.map((t) => formatMoney(t)).join(' +')} tips`;
 }
 
 /** Every shift with its start, end and hours, filtered by restaurant and period. */
@@ -46,8 +49,8 @@ export function ShiftsView({
     <div className="view">
       <header className="view-head">
         <h1>Shifts</h1>
-        <button className="btn primary" onClick={() => onEdit({ kind: 'shift', workplaceId: f.workplaceId })}>
-          Add
+        <button className="round-btn primary" aria-label="Add a shift" onClick={() => onEdit({ kind: 'shift', workplaceId: f.workplaceId })}>
+          <Icon name="plus" />
         </button>
       </header>
 
@@ -77,15 +80,7 @@ export function ShiftsView({
       </div>
 
       {f.period === 'month' && (
-        <div className="month-head">
-          <button className="icon-btn" aria-label="Previous month" onClick={() => set({ month: shiftMonth(f.month, -1) })}>
-            ‹
-          </button>
-          <h2 className="grow center">{monthName(f.month)}</h2>
-          <button className="icon-btn" aria-label="Next month" onClick={() => set({ month: shiftMonth(f.month, 1) })}>
-            ›
-          </button>
-        </div>
+        <MonthNav label={monthName(f.month)} onStep={(n) => set({ month: shiftMonth(f.month, n) })} />
       )}
       {f.period === 'range' && (
         <div className="range-row">
@@ -108,26 +103,24 @@ export function ShiftsView({
         </div>
       )}
 
-      <section className="totals">
-        <div className="card">
-          <span className="muted">Shifts</span>
-          <strong>{log.shifts.length}</strong>
-        </div>
-        <div className="card">
-          <span className="muted">Hours</span>
-          <strong>{log.hours} h</strong>
-        </div>
-        <div className="card">
-          <span className="muted">Pay est.</span>
+      <section className="summary-card">
+        <div>
+          <span className="small">Estimated pay</span>
           <strong>{fmt(log.pay)}</strong>
         </div>
+        <div className="summary-side small">
+          <span>
+            {log.shifts.length} {log.shifts.length === 1 ? 'shift' : 'shifts'}, {log.hours} h
+          </span>
+          <span>Tips {fmt(tips)}</span>
+          {tips && tips.amountMinor > 0 && (
+            <span>
+              card {fmt(log.cardTips)}, cash {fmt(log.cashTips)}
+            </span>
+          )}
+        </div>
       </section>
-      {log.shifts.length > 0 && (
-        <p className="muted small shift-tips-line">
-          Tips {fmt(tips)} (card {fmt(log.cardTips)} · cash {fmt(log.cashTips)})
-          {log.timed < log.shifts.length && ` · ${log.shifts.length - log.timed} without start/end time`}
-        </p>
-      )}
+      {log.timed < log.shifts.length && <p className="muted small shift-tips-line">{log.shifts.length - log.timed} without start and end times</p>}
 
       {log.shifts.length === 0 ? (
         <p className="empty muted">No shifts {f.period === 'all' ? 'yet' : 'in this period'}{f.workplaceId ? ` at ${name(f.workplaceId)}` : ''}.</p>
@@ -138,27 +131,21 @@ export function ShiftsView({
             return (
               <li key={s.id}>
                 <button className="entry" onClick={() => onEdit(s.tipsPending ? { kind: 'tips', entry: s } : { kind: 'shift', entry: s })}>
+                  <PlaceAvatar id={s.workplaceId} places={ledger.workplaces} />
                   <span className="entry-main">
-                    <span>
+                    <span className="entry-title">
                       {formatDate(s.date)}
-                      {!f.workplaceId && <span className="muted"> · {name(s.workplaceId)}</span>}
+                      {!f.workplaceId && <span className="visually-hidden">, {name(s.workplaceId)}</span>}
                     </span>
-                    <span className="shift-times">
-                      {s.startedAt && s.endedAt ? (
-                        <>
-                          {localTime(s.startedAt)} – {localTime(s.endedAt)}
-                        </>
-                      ) : (
-                        <span className="muted">no start/end time</span>
-                      )}
+                    <span className="muted small">
+                      {s.startedAt && s.endedAt ? `${localTime(s.startedAt)}–${localTime(s.endedAt)}` : 'No times'}, {s.hours} h
                     </span>
-                    <span className={`small ${s.tipsPending ? 'add-tips' : 'muted'}`}>
-                      {formatMoney(shiftPay(s))}
-                      {tips && ` · ${tips}`}
-                      {s.note ? ` · ${s.note}` : ''}
-                    </span>
+                    {s.note && <span className="muted small">{s.note}</span>}
                   </span>
-                  <strong className="shift-hours">{s.hours} h</strong>
+                  <span className="entry-end">
+                    <span className="entry-amount">{formatMoney(shiftPay(s))}</span>
+                    {s.tipsPending ? <span className="small link">Add tips</span> : tips && <span className="small pos">{tips}</span>}
+                  </span>
                 </button>
               </li>
             );

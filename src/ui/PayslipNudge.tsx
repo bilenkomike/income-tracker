@@ -1,6 +1,7 @@
-import { expectedPay, formatMoney, inMonth, paysNextMonth, shiftPay, todayIso, type Ledger } from '../domain';
+import { expectedPay, formatMoney, inMonth, paysNextMonth, shiftPay, shiftsAwaitingTips, sumSame, todayIso, type Ledger } from '../domain';
+import { Icon, PlaceAvatar } from './bits';
 import type { Editing } from './forms';
-import { formatDate, monthName, shiftMonth } from './hooks';
+import { formatDate, formatDay, monthName, shiftMonth } from './hooks';
 
 /**
  * Last month's restaurants (that pay on the shift days) with shifts but no actual pay yet, so entering the payslip
@@ -30,32 +31,30 @@ export function PayslipNudge({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: E
   );
 }
 
-/** Hourly pay expected this month or overdue, from restaurants that pay next month, each with a "Came" button. */
-export function PayExpected({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Editing) => void }) {
+/** What needs doing on Home: pay that should have come (each with a "Came" button) and shifts without tips. */
+export function NeedsAttention({ ledger, onEdit, onTipsToAdd }: { ledger: Ledger; onEdit: (e: Editing) => void; onTipsToAdd: () => void }) {
   const today = todayIso();
   const thisMonth = today.slice(0, 7);
   const due = expectedPay(ledger).filter((e) => e.date.slice(0, 7) <= thisMonth);
-  if (due.length === 0) return null;
+  const noTips = shiftsAwaitingTips(ledger.shifts);
+  if (due.length === 0 && noTips.length === 0) return null;
   const names = new Map(ledger.workplaces.map((w) => [w.id, w.name]));
   return (
-    <section className="card expected">
-      <h3>Pay expected</h3>
-      <ul className="places">
+    <section className="card flush" aria-label="To do">
+      <ul className="rows">
         {due.map((e) => {
           const hours = Math.round(e.shifts.reduce((n, s) => n + s.hours, 0) * 100) / 100;
-          const sameCurrency = e.shifts.every((s) => s.hourlyRate.currency === e.shifts[0].hourlyRate.currency);
-          const est = sameCurrency
-            ? formatMoney({ amountMinor: e.shifts.reduce((n, s) => n + shiftPay(s).amountMinor, 0), currency: e.shifts[0].hourlyRate.currency })
-            : undefined;
-          const late = e.date < today;
+          const est = sumSame(e.shifts.map(shiftPay));
           return (
-            <li key={`${e.workplaceId}-${e.workMonth}`} className="expected-row">
-              <span className="place-name">
-                <span>
-                  {names.get(e.workplaceId) ?? 'Restaurant'} · {monthName(e.workMonth, false)} hours
+            <li key={`${e.workplaceId}-${e.workMonth}`} className="entry static">
+              <PlaceAvatar id={e.workplaceId} places={ledger.workplaces} />
+              <span className="entry-main">
+                <span className="entry-title">{names.get(e.workplaceId) ?? 'Restaurant'} pay</span>
+                <span className="muted small">
+                  {est ? `Est. ${formatMoney(est)}` : `${hours} h`}, due ~{formatDay(e.date)}
                 </span>
-                <span className={late ? 'small neg' : 'muted small'}>
-                  {hours} h{est ? ` · est. ${est}` : ''} · {late ? 'expected' : 'around'} {formatDate(e.date)}
+                <span className="muted small">
+                  {monthName(e.workMonth, false)}, {hours} h
                 </span>
               </span>
               <button className="btn primary came-btn" onClick={() => onEdit({ kind: 'actualPay', workplaceId: e.workplaceId, month: e.workMonth })}>
@@ -65,6 +64,13 @@ export function PayExpected({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Ed
           );
         })}
       </ul>
+      {noTips.length > 0 && (
+        <button className="notice" onClick={() => (noTips.length === 1 ? onEdit({ kind: 'tips', entry: noTips[0] }) : onTipsToAdd())}>
+          <Icon name="coin" />
+          <span className="grow">{noTips.length === 1 ? `Add tips from ${formatDate(noTips[0].date)}` : `${noTips.length} shifts are missing tips`}</span>
+          <Icon name="right" size={20} />
+        </button>
+      )}
     </section>
   );
 }

@@ -13,8 +13,9 @@ import {
   type Planner,
   type Shift,
 } from '../domain';
+import { CategoryAvatar, Icon, IconAvatar, MonthNav, PlaceAvatar } from './bits';
 import type { Editing } from './forms';
-import { formatDate, monthName, shiftMonth, useMonthLabel } from './hooks';
+import { formatDate, formatDay, monthName, shiftMonth, useMonthLabel } from './hooks';
 import { toggleTodo } from '../data/planner';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -84,17 +85,12 @@ export function CalendarView({
 
   return (
     <div className="view">
-      <header className="month-head">
-        <button className="icon-btn" aria-label="Previous month" onClick={() => go(-1)}>
-          ‹
-        </button>
-        <h1>{label}</h1>
-        <button className="icon-btn" aria-label="Next month" onClick={() => go(1)}>
-          ›
-        </button>
+      <header className="view-head">
+        <h1>Calendar</h1>
       </header>
 
       <section className="card cal">
+        <MonthNav label={label} onStep={go} />
         <div className="cal-row cal-weekdays" aria-hidden>
           {WEEKDAYS.map((d) => (
             <span key={d}>{d}</span>
@@ -133,16 +129,15 @@ export function CalendarView({
         </p>
       </section>
 
+      <div className="day-head">
+        <h2 className="section-head">{selected === today ? `Today, ${formatDay(selected)}` : formatDate(selected)}</h2>
+        {selected !== today && (
+          <button className="link-btn small" onClick={() => (setPicked(today), setMonth(today.slice(0, 7)))}>
+            Today
+          </button>
+        )}
+      </div>
       <section className="card day-panel">
-        <div className="day-head">
-          <h3>{selected === today ? `Today · ${formatDate(selected)}` : formatDate(selected)}</h3>
-          {selected !== today && (
-            <button className="link-btn small" onClick={() => (setPicked(today), setMonth(today.slice(0, 7)))}>
-              Today
-            </button>
-          )}
-        </div>
-
         {isEmptyDay(day) && <p className="muted small">Nothing on this day.</p>}
 
         <ul className="day-items">
@@ -151,7 +146,7 @@ export function CalendarView({
             return (
               <li key={s.id}>
                 <button className="day-item" onClick={() => onEdit(s.tipsPending ? { kind: 'tips', entry: s } : { kind: 'shift', entry: s })}>
-                  <i className="dot shift" />
+                  <PlaceAvatar id={s.workplaceId} places={ledger.workplaces} />
                   <span className="grow">
                     {names.get(s.workplaceId) ?? 'Shift'} · {s.hours} h
                     <span className="muted small">
@@ -167,7 +162,7 @@ export function CalendarView({
           {day.payExpected.map((p) => (
             <li key={`${p.workplaceId}-${p.workMonth}`}>
               <button className="day-item" onClick={() => onEdit({ kind: 'actualPay', workplaceId: p.workplaceId, month: p.workMonth, estimate: estimate(p.shifts) })}>
-                <i className="dot pay" />
+                <PlaceAvatar id={p.workplaceId} places={ledger.workplaces} />
                 <span className="grow">
                   {names.get(p.workplaceId) ?? 'Restaurant'} pay expected
                   <span className="muted small"> · {monthName(p.workMonth, false)} hours · tap when it came</span>
@@ -179,7 +174,7 @@ export function CalendarView({
           {day.payCame.map((a) => (
             <li key={a.id}>
               <button className="day-item" onClick={() => onEdit({ kind: 'actualPay', workplaceId: a.workplaceId, month: a.month, entry: a })}>
-                <i className="dot in" />
+                <PlaceAvatar id={a.workplaceId} places={ledger.workplaces} />
                 <span className="grow">
                   {names.get(a.workplaceId) ?? 'Restaurant'} pay came<span className="muted small"> · {monthName(a.month, false)} hours</span>
                 </span>
@@ -190,7 +185,7 @@ export function CalendarView({
           {day.income.map((x) => (
             <li key={x.id}>
               <button className="day-item" onClick={() => onEdit({ kind: 'income', entry: x })}>
-                <i className="dot in" />
+                <CategoryAvatar name={x.category ?? ''} kind="income" />
                 <span className="grow">{x.description || x.category || 'Income'}</span>
                 <span className="pos">+{formatMoney(x.amount)}</span>
               </button>
@@ -199,19 +194,19 @@ export function CalendarView({
           {day.expenses.map((x) => (
             <li key={x.id}>
               <button className="day-item" onClick={() => onEdit({ kind: 'expense', entry: x })}>
-                <i className="dot out" />
+                <CategoryAvatar name={x.category} kind="expense" />
                 <span className="grow">
                   {x.category}
                   {x.description && <span className="muted small"> · {x.description}</span>}
                 </span>
-                <span className="neg">−{formatMoney(x.amount)}</span>
+                <span>−{formatMoney(x.amount)}</span>
               </button>
             </li>
           ))}
           {day.balances.map((b) => (
             <li key={b.id}>
               <button className="day-item" onClick={() => onEdit({ kind: 'balance', entry: b })}>
-                <i className="dot" />
+                <IconAvatar name="coin" />
                 <span className="grow">Balance set</span>
                 <span className="muted">{formatMoney(b.amount)}</span>
               </button>
@@ -220,7 +215,7 @@ export function CalendarView({
           {day.todos.map((t) => (
             <li key={t.id} className="todo-line">
               <button className={`todo-check${t.done ? ' done' : ''}`} aria-label={t.done ? `Mark "${t.title}" not done` : `Mark "${t.title}" done`} onClick={() => toggleTodo(t)}>
-                {t.done ? '✓' : ''}
+                {t.done && <Icon name="check" size={16} />}
               </button>
               <button className={`day-item${t.done ? ' done-text' : ''}`} onClick={() => onEdit({ kind: 'todo', entry: t })}>
                 <span className="grow">{t.title}</span>
@@ -230,7 +225,7 @@ export function CalendarView({
           {day.notes.map((n) => (
             <li key={n.id}>
               <button className="day-item" onClick={() => onEdit({ kind: 'note', entry: n })}>
-                <i className="dot note" />
+                <IconAvatar name="note" />
                 <span className="grow note-preview">{n.text}</span>
               </button>
             </li>

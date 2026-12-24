@@ -12,8 +12,8 @@ export default defineConfig({
         name: 'Income Tracker',
         short_name: 'Income',
         description: 'Track shifts, tips, income and expenses in any currency. Data stays on your device.',
-        theme_color: '#2563eb',
-        background_color: '#f4f5f7',
+        theme_color: '#1a3fe0',
+        background_color: '#f1f3f8',
         display: 'standalone',
         start_url: '/',
         icons: [

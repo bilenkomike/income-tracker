@@ -1,7 +1,9 @@
+import type { ReactNode } from 'react';
 import {
   expectedPayDate,
   formatMoney,
   inMonth,
+  localTime,
   openingDate,
   paysNextMonth,
   shiftPay,
@@ -11,18 +13,60 @@ import {
   type Shift,
   type Workplace,
 } from '../domain';
+import { BalanceLines, CategoryAvatar, Icon, IconAvatar, MonthNav, PlaceAvatar, TotalsCard } from './bits';
 import type { Editing } from './forms';
-import { ShiftTimer, TipsPending } from './ShiftTimer';
-import { PayExpected, PayslipNudge } from './PayslipNudge';
-import { formatDate, monthName, shiftMonth, useMonthData, useMonthLabel, useReportCurrency } from './hooks';
+import { formatDate, formatDay, monthName, shiftMonth, useConverted, useMonthData, useMonthLabel, useReportCurrency } from './hooks';
+import { NeedsAttention, PayslipNudge } from './PayslipNudge';
+import { ShiftTimer } from './ShiftTimer';
 
 const fmt = (m?: Money) => (m ? formatMoney(m) : '…');
+
+/** Days that get their own heading in the activity list; older entries are grouped under "Earlier". */
+const RECENT_DAYS = 3;
+
+interface Row {
+  id: string;
+  date: string;
+  avatar: ReactNode;
+  title: string;
+  sub?: string;
+  /** Shown only on the most recent days, to keep the list short. */
+  detail?: string;
+  /** Left out for a shift that adds no money this month. */
+  amount?: Money;
+  sign: 1 | -1 | 0;
+  /** Money that has not come yet. */
+  expected?: boolean;
+  addTips?: boolean;
+  edit: Editing;
+}
 
 /** What a shift adds to this month: pay plus tips when they share a currency (only tips when the pay comes next month). */
 function shiftTotal(s: Shift, w?: Workplace): Money {
   const pay = paysNextMonth(w) ? { ...shiftPay(s), amountMinor: 0 } : shiftPay(s);
-  const tips = [s.cardTips, s.cashTips].filter((t) => t.currency === pay.currency);
-  return { ...pay, amountMinor: pay.amountMinor + tips.reduce((n, t) => n + t.amountMinor, 0) };
+  const tips = [s.cardTips, s.cashTips].filter((t) => t.amountMinor !== 0);
+  const currency = pay.amountMinor === 0 && tips.length > 0 ? tips[0].currency : pay.currency;
+  return { currency, amountMinor: pay.amountMinor + tips.filter((t) => t.currency === currency).reduce((n, t) => n + t.amountMinor, 0) };
+}
+
+function shiftRow(s: Shift, ledger: Ledger, month: string): Row {
+  const w = ledger.workplaces.find((p) => p.id === s.workplaceId);
+  const total = shiftTotal(s, w);
+  const later = paysNextMonth(w);
+  const hasTips = s.cardTips.amountMinor + s.cashTips.amountMinor > 0;
+  const times = s.startedAt && s.endedAt ? `${localTime(s.startedAt)}–${localTime(s.endedAt)}, ` : '';
+  return {
+    id: s.id,
+    date: s.date,
+    avatar: <PlaceAvatar id={s.workplaceId} places={ledger.workplaces} />,
+    title: `${w?.name ?? 'Deleted restaurant'} ${later && hasTips ? 'tips' : 'shift'}`,
+    sub: `${times}${s.hours} h`,
+    detail: later ? `pay ~${formatDay(expectedPayDate(w, month)!)}` : undefined,
+    amount: total.amountMinor === 0 ? undefined : total,
+    sign: 1,
+    addTips: s.tipsPending,
+    edit: s.tipsPending ? { kind: 'tips', entry: s } : { kind: 'shift', entry: s },
+  };
 }
 
 export function MonthView({
@@ -31,297 +75,179 @@ export function MonthView({
   month,
   setMonth,
   onReport,
+  onSettings,
+  onTipsToAdd,
 }: {
   ledger: Ledger;
   onEdit: (e: Editing) => void;
   month: string;
   setMonth: (m: string) => void;
   onReport: () => void;
+  onSettings: () => void;
+  onTipsToAdd: () => void;
 }) {
   const [currency] = useReportCurrency();
   const { summary: s, balance, opening, error } = useMonthData(ledger, month, currency);
   const label = useMonthLabel(month);
-  const isCurrent = month === todayIso().slice(0, 7);
+  const today = todayIso();
+  const isCurrent = month === today.slice(0, 7);
   const places = new Map(ledger.workplaces.map((w) => [w.id, w]));
-  const names = new Map(ledger.workplaces.map((w) => [w.id, w.name]));
   const openingEntry = ledger.balances.find((b) => b.date === openingDate(month));
-  const editOpening = () => onEdit({ kind: 'balance', entry: openingEntry, openingMonth: month });
+  /** A balance entered in the middle of this month, which the balance counts from. */
+  const midMonth = balance?.from && balance.from.date !== openingDate(month) && inMonth(balance.from.date, month) ? balance.from : undefined;
 
-  type Row = { id: string; date: string; title: string; sub?: string; amount: Money; sign: 1 | -1 | 0; edit: Editing };
   const rows: Row[] = [
-    ...ledger.shifts.filter((x) => inMonth(x.date, month)).map((x): Row => {
-      const w = places.get(x.workplaceId);
-      const payLater = paysNextMonth(w) ? ` · pay ~${formatDate(expectedPayDate(w, month)!)}` : '';
-      const tips = [x.cardTips.amountMinor && `card ${formatMoney(x.cardTips)}`, x.cashTips.amountMinor && `cash ${formatMoney(x.cashTips)}`]
-        .filter(Boolean)
-        .join(' · ');
-      return {
-        id: x.id,
-        date: x.date,
-        title: names.get(x.workplaceId) ?? 'Shift',
-        sub: `${x.hours} h × ${formatMoney(x.hourlyRate)}${payLater}${tips ? ` · tips ${tips}` : x.tipsPending ? ' · tips to add' : ''}`,
-        amount: shiftTotal(x, w),
-        sign: 1,
-        edit: x.tipsPending ? { kind: 'tips', entry: x } : { kind: 'shift', entry: x },
-      };
-    }),
+    ...ledger.shifts.filter((x) => inMonth(x.date, month)).map((x) => shiftRow(x, ledger, month)),
     // Hourly pay from restaurants that pay next month: last month's hours, expected or came this month.
     ...(s?.byWorkplace ?? [])
       .filter((w) => paysNextMonth(places.get(w.workplaceId)) && w.pay.amountMinor > 0)
       .map((w): Row => ({
         id: `pay-${w.workplaceId}`,
         date: w.receivedDate ?? w.expectedDate ?? `${month}-01`,
-        title: `${w.name} pay · ${monthName(w.payFor, false)} hours`,
-        sub: w.received ? 'came' : 'expected, estimated · tap when it came',
+        avatar: <PlaceAvatar id={w.workplaceId} places={ledger.workplaces} />,
+        title: `${w.name} pay`,
+        sub: `${monthName(w.payFor, false)} hours, ${w.received ? 'came' : 'expected'}`,
         amount: w.pay,
         sign: 1,
+        expected: !w.received,
         edit: { kind: 'actualPay', workplaceId: w.workplaceId, month: w.payFor },
       })),
     ...ledger.income.filter((x) => inMonth(x.date, month)).map((x): Row => ({
       id: x.id,
       date: x.date,
+      avatar: <CategoryAvatar name={x.category ?? ''} kind="income" />,
       title: x.description || x.category || 'Income',
-      sub: x.description ? x.category : undefined,
+      sub: x.description && x.category ? x.category : 'Income',
       amount: x.amount,
       sign: 1,
       edit: { kind: 'income', entry: x },
     })),
     ...ledger.expenses.filter((x) => inMonth(x.date, month)).map((x): Row => ({
-      id: x.id, date: x.date, title: x.category, sub: x.description, amount: x.amount, sign: -1, edit: { kind: 'expense', entry: x },
+      id: x.id,
+      date: x.date,
+      avatar: <CategoryAvatar name={x.category} kind="expense" />,
+      title: x.category,
+      sub: x.description || 'Expense',
+      amount: x.amount,
+      sign: -1,
+      edit: { kind: 'expense', entry: x },
     })),
     ...ledger.balances.filter((x) => inMonth(x.date, month)).map((x): Row => ({
-      id: x.id, date: x.date, title: 'Balance set', sub: x.note, amount: x.amount, sign: 0, edit: { kind: 'balance', entry: x },
+      id: x.id,
+      date: x.date,
+      avatar: <IconAvatar name="coin" />,
+      title: 'Balance set',
+      sub: x.note,
+      amount: x.amount,
+      sign: 0,
+      edit: { kind: 'balance', entry: x },
     })),
   ].sort((a, b) => b.date.localeCompare(a.date));
 
-  const isEmpty = rows.length === 0;
-  const categories = s ? Object.entries(s.expensesByCategory).sort((a, b) => b[1].amountMinor - a[1].amountMinor) : [];
+  const converted = useConverted(
+    rows.flatMap((r) => (r.amount ? [{ id: r.id, date: r.date, amount: r.amount }] : [])),
+    currency,
+  );
+
+  const days = [...new Set(rows.map((r) => r.date))];
+  const groups = days.slice(0, RECENT_DAYS).map((d) => ({
+    title: d === today ? `Today, ${formatDay(d)}` : formatDate(d),
+    showDate: false,
+    rows: rows.filter((r) => r.date === d),
+  }));
+  const older = rows.filter((r) => days.indexOf(r.date) >= RECENT_DAYS);
+  if (older.length > 0) groups.push({ title: 'Earlier', showDate: true, rows: older });
 
   return (
-    <div className="view">
-      <header className="month-head">
-        <button className="icon-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>
-          ‹
-        </button>
-        <h1>{label}</h1>
-        <button className="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}>
-          ›
-        </button>
+    <>
+      <header className="hero">
+        <div className="hero-top">
+          <MonthNav as="h1" label={label} onStep={(n) => setMonth(shiftMonth(month, n))} />
+          <button className="round-btn on-blue" aria-label="Settings" onClick={onSettings}>
+            <Icon name="sliders" />
+          </button>
+        </div>
+        <div className="hero-balance">
+          <button onClick={() => onEdit({ kind: 'balance' })} aria-label={`Balance ${fmt(balance?.balance)}. Tap to correct it`}>
+            <span>{isCurrent ? 'Balance now' : month < today.slice(0, 7) ? 'Balance at end of month' : 'Balance'}</span>
+            <strong>{fmt(balance?.balance)}</strong>
+          </button>
+          <button className="hero-sub" onClick={() => onEdit({ kind: 'balance', entry: openingEntry, openingMonth: month })}>
+            {opening?.from ? `${fmt(opening.balance)} at start of month` : 'Set opening balance'}
+          </button>
+        </div>
+        <ShiftTimer ledger={ledger} onEdit={onEdit} onReport={onReport} />
       </header>
 
-      {error && <p className="banner">{error}</p>}
+      <div className="view">
+        {error && <p className="banner">{error}</p>}
+        {isCurrent && <NeedsAttention ledger={ledger} onEdit={onEdit} onTipsToAdd={onTipsToAdd} />}
+        {isCurrent && <PayslipNudge ledger={ledger} onEdit={onEdit} />}
+        <TotalsCard summary={s} />
 
-      <ShiftTimer ledger={ledger} onEdit={onEdit} onlyWhenRunning={!isCurrent} />
-      {isCurrent && <TipsPending ledger={ledger} onEdit={onEdit} />}
-      {isCurrent && <PayExpected ledger={ledger} onEdit={onEdit} />}
-      {isCurrent && <PayslipNudge ledger={ledger} onEdit={onEdit} />}
-
-      <section className="balance-split">
-        <button className="card" onClick={editOpening}>
-          <span className="muted small">Start of month</span>
-          {opening?.from ? (
-            <strong className="big">{fmt(opening.balance)}</strong>
-          ) : (
-            <span className="link">Set opening balance</span>
-          )}
-          <span className="muted small">{openingEntry ? 'entered' : opening?.from ? `from ${formatDate(opening.from.date)}` : 'not entered yet'}</span>
-        </button>
-        <button className="card" onClick={() => onEdit({ kind: 'balance' })}>
-          <span className="muted small">{isCurrent ? 'Balance now' : month < todayIso().slice(0, 7) ? 'End of month' : 'Balance'}</span>
-          <strong className="big">{fmt(balance?.balance)}</strong>
-          <span className="muted small">
-            {balance?.from && balance.from.date !== openingDate(month) && inMonth(balance.from.date, month)
-              ? `from the balance set on ${formatDate(balance.from.date)}`
-              : s && s.expectedPay.amountMinor > 0
-                ? `+ ${fmt(s.expectedPay)} pay expected`
-                : balance?.from
-                  ? 'tap to correct'
-                  : 'no balance entered yet'}
-          </span>
-        </button>
-      </section>
-
-      {balance && (
-        <details className="card breakdown">
-          <summary>How the balance adds up</summary>
-          <dl className="lines">
-            <dt>
-              {balance.from
-                ? balance.from.date === openingDate(month)
-                  ? 'Start of month'
-                  : `Balance you set on ${formatDate(balance.from.date)}`
-                : 'No balance set yet'}
-            </dt>
-            <dd>{fmt(balance.starting)}</dd>
-            <dt>+ Tips</dt>
-            <dd>{fmt(balance.tipsSince)}</dd>
-            <dt>+ Hourly pay that came</dt>
-            <dd>{fmt(balance.payReceivedSince)}</dd>
-            <dt>+ Other income</dt>
-            <dd>{fmt(balance.otherIncomeSince)}</dd>
-            <dt>− Expenses</dt>
-            <dd>{fmt(balance.expensesSince)}</dd>
-            <dt className="total">= {isCurrent ? 'Balance now' : 'Balance'}</dt>
-            <dd className="total">{fmt(balance.balance)}</dd>
-          </dl>
-          <p className="muted small" style={{ marginTop: 8 }}>
-            Counts entries after {balance.from ? formatDate(balance.from.date) : 'the start'} up to {formatDate(balance.asOf)}. Hourly pay is added only
-            when you tap Came and enter the exact amount
-            {s && s.expectedPay.amountMinor > 0 ? ` (${fmt(s.expectedPay)} not came yet)` : ''}.
-            {balance.from && balance.from.date !== openingDate(month) && inMonth(balance.from.date, month) && (
-              <>
-                {' '}
-                <button className="link-btn small" onClick={() => onEdit({ kind: 'balance', entry: balance.from })}>
-                  Edit or delete the balance from {formatDate(balance.from.date)}
-                </button>
-              </>
-            )}
-          </p>
-        </details>
-      )}
-
-      <section className="totals">
-        <div className="card">
-          <span className="muted">Income</span>
-          <strong className="pos">{fmt(s?.totalIncome)}</strong>
-        </div>
-        <div className="card">
-          <span className="muted">Expenses</span>
-          <strong className="neg">{fmt(s?.expenses)}</strong>
-        </div>
-        <div className="card">
-          <span className="muted">Net</span>
-          <strong className={s && s.net.amountMinor < 0 ? 'neg' : 'pos'}>{fmt(s?.net)}</strong>
-        </div>
-      </section>
-
-      {s && (s.hours > 0 || s.totalIncome.amountMinor > 0 || s.byWorkplace.length > 0) && (
-        <section className="card">
-          <h3>Income</h3>
-          <dl className="lines">
-            <dt>
-              Hourly pay
-              {s.byWorkplace.some((w) => w.pay.amountMinor > 0 && !w.received) && (
-                <span className="muted small"> {s.receivedPay.amountMinor > 0 ? 'partly estimated' : 'estimated'}</span>
-              )}
-            </dt>
-            <dd>{fmt(s.shiftPay)}</dd>
-            <dt>Card tips</dt>
-            <dd>{fmt(s.cardTips)}</dd>
-            <dt>Cash tips</dt>
-            <dd>{fmt(s.cashTips)}</dd>
-            {Object.entries(s.incomeByCategory)
-              .sort((a, b) => b[1].amountMinor - a[1].amountMinor)
-              .map(([cat, m]) => (
-                <div key={cat} className="line-group">
-                  <dt>{cat}</dt>
-                  <dd>{fmt(m)}</dd>
-                </div>
+        <h2 className="section-head">Activity</h2>
+        {rows.length === 0 && <p className="empty muted">Nothing this month yet. Start a shift, or add income or an expense above.</p>}
+        {groups.map((g) => (
+          <section key={g.title} className="day-group">
+            <h3>{g.title}</h3>
+            <ul className="entries">
+              {g.rows.map((r) => (
+                <li key={r.id}>
+                  <ActivityRow row={r} showDate={g.showDate} converted={converted.get(r.id)} onEdit={onEdit} />
+                </li>
               ))}
-          </dl>
-          {s.laterPay.amountMinor > 0 && (
-            <p className="muted small" style={{ marginTop: 8 }}>
-              Pay for this month's hours at restaurants that pay next month: about {fmt(s.laterPay)}, counted next month.
-            </p>
-          )}
-          {s.byWorkplace.length > 0 && (
-            <>
-              <h4>By restaurant</h4>
-              <ul className="places">
-                {s.byWorkplace.map((w) => (
-                  <li key={w.workplaceId}>
-                    <button
-                      className="place-row"
-                      onClick={() => onEdit({ kind: 'actualPay', workplaceId: w.workplaceId, month: w.payFor, estimate: w.estimatedPay })}
-                    >
-                      <span className="place-name">
-                        <span>{w.name}</span>
-                        <span className="muted small">
-                          {w.shifts} {w.shifts === 1 ? 'shift' : 'shifts'} · {w.hours} h · tips {fmt({ ...w.cardTips, amountMinor: w.cardTips.amountMinor + w.cashTips.amountMinor })}
-                        </span>
-                      </span>
-                      <span className="place-total">{fmt(w.total)}</span>
-                      <span className="place-pay small">
-                        {(w.actualPay || w.estimatedPay.amountMinor > 0) && w.payFor !== month && (
-                          <span className="muted">{monthName(w.payFor, false)} hours: </span>
-                        )}
-                        {!w.actualPay && w.estimatedPay.amountMinor === 0 ? null : w.actualPay ? (
-                          <>
-                            <span className="muted">Pay: est. {fmt(w.estimatedPay)} → came {fmt(w.actualPay)}</span>
-                            <span className={w.difference!.amountMinor < 0 ? 'neg' : 'pos'}>
-                              {' '}
-                              {w.difference!.amountMinor === 0 ? '±0' : `${w.difference!.amountMinor > 0 ? '+' : '−'}${formatMoney({ ...w.difference!, amountMinor: Math.abs(w.difference!.amountMinor) })}`}
-                              {w.estimatedPay.amountMinor > 0 && w.difference!.amountMinor !== 0 &&
-                                ` (${w.difference!.amountMinor > 0 ? '+' : ''}${((w.difference!.amountMinor / w.estimatedPay.amountMinor) * 100).toFixed(1)}%)`}
-                            </span>
-                          </>
-                        ) : (
-                          <span className="muted">
-                            Pay est. {fmt(w.estimatedPay)}
-                            {w.expectedDate && ` ~${formatDate(w.expectedDate)}`} ·{' '}
-                            <span className="link">{w.expectedDate ? 'Came' : 'Enter actual pay'}</span>
-                          </span>
-                        )}
-                        {w.laterPay && (
-                          <span className="muted">
-                            {(w.actualPay || w.estimatedPay.amountMinor > 0) && <br />}
-                            This month's {w.hours} h: est. {fmt(w.laterPay)}, expected ~{formatDate(w.laterPayDate!)}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-        </section>
-      )}
+            </ul>
+          </section>
+        ))}
 
-      {categories.length > 0 && (
-        <section className="card">
-          <h3>Expenses by category</h3>
-          <dl className="lines">
-            {categories.map(([cat, m]) => (
-              <div key={cat} className="line-group">
-                <dt>{cat}</dt>
-                <dd>{fmt(m)}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      )}
-
-      <button className="btn" onClick={onReport}>
-        {month < todayIso().slice(0, 7) ? 'Month report' : 'Month report so far'} ›
-      </button>
-
-      <section>
-        <h3 className="section-title">Entries</h3>
-        {isEmpty ? (
-          <p className="empty muted">Nothing this month yet. Tap + to add a shift, income or expense.</p>
-        ) : (
-          <ul className="entries">
-            {rows.map((r) => (
-              <li key={r.id}>
-                <button className="entry" onClick={() => onEdit(r.edit)}>
-                  <span className="entry-main">
-                    <span>{r.title}</span>
-                    <span className="muted small">
-                      {formatDate(r.date)}
-                      {r.sub ? ` · ${r.sub}` : ''}
-                    </span>
-                  </span>
-                  <span className={r.sign > 0 ? 'pos' : r.sign < 0 ? 'neg' : 'muted'}>
-                    {r.sign < 0 ? '−' : r.sign > 0 ? '+' : ''}
-                    {formatMoney(r.amount)}
-                  </span>
+        {balance && (
+          <>
+            <h2 className="section-head">How the balance adds up</h2>
+            <section className="card">
+              <BalanceLines
+                balance={balance}
+                startLabel={
+                  balance.from ? (balance.from.date === openingDate(month) ? 'Start of month' : `Balance on ${formatDate(balance.from.date)}`) : 'No balance set yet'
+                }
+                endLabel={isCurrent ? 'Balance now' : 'Balance'}
+              />
+              <p className="muted small lines-note">
+                Counts entries after {balance.from ? formatDate(balance.from.date) : 'the start'} up to {formatDate(balance.asOf)}. Hourly pay is added
+                only when you tap Came and enter the exact amount{s && s.expectedPay.amountMinor > 0 ? ` (${fmt(s.expectedPay)} not came yet)` : ''}.
+              </p>
+              {midMonth && (
+                <button className="link-btn small" onClick={() => onEdit({ kind: 'balance', entry: midMonth })}>
+                  Edit or delete the balance from {formatDate(midMonth.date)}
                 </button>
-              </li>
-            ))}
-          </ul>
+              )}
+            </section>
+          </>
         )}
-      </section>
-    </div>
+      </div>
+    </>
+  );
+}
+
+function ActivityRow({ row: r, showDate, converted, onEdit }: { row: Row; showDate: boolean; converted?: Money; onEdit: (e: Editing) => void }) {
+  const sign = r.sign < 0 ? '−' : r.sign > 0 && !r.expected ? '+' : '';
+  return (
+    <button className="entry" onClick={() => onEdit(r.edit)}>
+      {r.avatar}
+      <span className="entry-main">
+        <span className="entry-title">{r.title}</span>
+        <span className="muted small">{[showDate && formatDate(r.date), r.sub, !showDate && r.detail].filter(Boolean).join(' · ')}</span>
+      </span>
+      <span className="entry-end">
+        {r.amount && (
+          <span className={`entry-amount${r.expected || r.sign === 0 ? ' muted' : r.sign > 0 ? ' pos' : ''}`}>
+            {sign}
+            {formatMoney(converted ?? r.amount)}
+          </span>
+        )}
+        {converted && r.amount && <span className="muted small">{formatMoney(r.amount)}</span>}
+        {r.addTips && <span className="pill">Add tips</span>}
+        {!r.amount && !r.addTips && <span className="muted small">no tips</span>}
+      </span>
+    </button>
   );
 }
