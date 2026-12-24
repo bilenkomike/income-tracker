@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { todayIso } from './domain';
 import { ensureCategories } from './data/categories';
+import { Icon } from './ui/bits';
 import { CalendarView } from './ui/CalendarView';
 import { EditorSheet, type Editing } from './ui/forms';
 import { useLedger, usePlanner } from './ui/hooks';
+import type { IconName } from './ui/icons';
 import { ListsView, type ListsTab } from './ui/ListsView';
 import { MonthView } from './ui/MonthView';
 import { ReportView } from './ui/ReportView';
@@ -12,7 +14,7 @@ import { SettingsView } from './ui/SettingsView';
 import { ShiftsView } from './ui/ShiftsView';
 import { defaultShiftsFilter, type ShiftsFilter } from './ui/shiftsFilter';
 
-/** The report opens from the Month screen (it has no tab of its own, so the tab bar fits a phone). */
+/** The report and settings open from Home; they have no tab of their own, so the tab bar fits a phone. */
 type Tab = 'month' | 'report' | 'calendar' | 'shifts' | 'lists' | 'restaurants' | 'settings';
 
 export default function App() {
@@ -38,60 +40,78 @@ export default function App() {
     window.scrollTo(0, 0);
   }, [tab]);
 
+  // The strip behind the iPhone status bar matches the top of the screen, also when the phone switches to dark.
+  useEffect(() => {
+    const root = document.documentElement;
+    const dark = window.matchMedia('(prefers-color-scheme: dark)');
+    root.dataset.top = tab === 'month' ? 'blue' : 'plain';
+    const paint = () => {
+      const color = getComputedStyle(root).getPropertyValue(tab === 'month' ? '--hero' : '--bg').trim();
+      document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
+    };
+    paint();
+    dark.addEventListener('change', paint);
+    return () => dark.removeEventListener('change', paint);
+  }, [tab]);
+
   if (!ledger || !planner) return <div className="loading">Loading…</div>;
 
   const today = todayIso();
   const dueNow = planner.todos.filter((t) => !t.done && t.due && t.due <= today).length;
 
+  const openTipsToAdd = () => {
+    setShiftsFilter({ ...shiftsFilter, workplaceId: undefined, period: 'all', tipsPending: true });
+    setTab('shifts');
+  };
+
+  const onHome = tab === 'month' || tab === 'report' || tab === 'settings';
+  const tabs: { id: Tab; label: string; icon: IconName; current: boolean }[] = [
+    { id: 'month', label: 'Home', icon: 'home', current: onHome },
+    { id: 'shifts', label: 'Shifts', icon: 'clock', current: tab === 'shifts' },
+    { id: 'calendar', label: 'Calendar', icon: 'cal', current: tab === 'calendar' },
+    { id: 'lists', label: 'To-do', icon: 'todo', current: tab === 'lists' },
+    { id: 'restaurants', label: 'Places', icon: 'pin', current: tab === 'restaurants' },
+  ];
+
   return (
     <div className="app">
       <main>
         {tab === 'month' && (
-          <MonthView ledger={ledger} onEdit={setEditing} month={month} setMonth={setMonth} onReport={() => setTab('report')} />
+          <MonthView
+            ledger={ledger}
+            onEdit={setEditing}
+            month={month}
+            setMonth={setMonth}
+            onReport={() => setTab('report')}
+            onSettings={() => setTab('settings')}
+            onTipsToAdd={openTipsToAdd}
+          />
         )}
-        {tab === 'report' && (
-          <>
-            <button className="link-btn back-link" onClick={() => setTab('month')}>
-              ‹ Month
-            </button>
-            <ReportView ledger={ledger} onEdit={setEditing} month={month} setMonth={setMonth} />
-          </>
-        )}
+        {tab === 'report' && <ReportView ledger={ledger} onEdit={setEditing} month={month} setMonth={setMonth} onBack={() => setTab('month')} />}
         {tab === 'calendar' && <CalendarView ledger={ledger} planner={planner} onEdit={setEditing} month={month} setMonth={setMonth} />}
         {tab === 'shifts' && <ShiftsView ledger={ledger} filter={shiftsFilter} setFilter={setShiftsFilter} onEdit={setEditing} />}
         {tab === 'lists' && <ListsView planner={planner} onEdit={setEditing} tab={listsTab} setTab={setListsTab} />}
         {tab === 'restaurants' && <RestaurantsView ledger={ledger} onEdit={setEditing} onShowShifts={showShifts} />}
-        {tab === 'settings' && <SettingsView ledger={ledger} onEdit={setEditing} />}
+        {tab === 'settings' && (
+          <>
+            <button className="round-btn back-btn" aria-label="Back to Home" onClick={() => setTab('month')}>
+              <Icon name="left" size={26} />
+            </button>
+            <SettingsView ledger={ledger} onEdit={setEditing} />
+          </>
+        )}
       </main>
 
-      {(tab === 'month' || tab === 'restaurants') && (
-        <button className="fab" aria-label="Add entry" onClick={() => setEditing({ kind: 'shift' })}>
-          +
-        </button>
-      )}
-
-      <nav className="tabbar">
-        <button aria-current={tab === 'month' || tab === 'report'} onClick={() => setTab('month')}>
-          <span aria-hidden>€</span>Month
-        </button>
-        <button aria-current={tab === 'calendar'} onClick={() => setTab('calendar')}>
-          <span aria-hidden>▦</span>Calendar
-        </button>
-        <button aria-current={tab === 'shifts'} onClick={() => setTab('shifts')}>
-          <span aria-hidden>◷</span>Shifts
-        </button>
-        <button aria-current={tab === 'lists'} onClick={() => setTab('lists')}>
-          <span aria-hidden className="tab-icon">
-            ☑{dueNow > 0 && <b className="tab-badge" aria-label={`${dueNow} due`}>{dueNow}</b>}
-          </span>
-          To-do
-        </button>
-        <button aria-current={tab === 'restaurants'} onClick={() => setTab('restaurants')}>
-          <span aria-hidden>⌂</span>Places
-        </button>
-        <button aria-current={tab === 'settings'} onClick={() => setTab('settings')}>
-          <span aria-hidden>⚙</span>Settings
-        </button>
+      <nav className="tabbar" aria-label="Main">
+        {tabs.map((t) => (
+          <button key={t.id} aria-current={t.current ? 'page' : undefined} onClick={() => setTab(t.id)}>
+            <span className="tab-icon">
+              <Icon name={t.icon} size={24} />
+              {t.id === 'lists' && dueNow > 0 && <b className="tab-badge" aria-label={`${dueNow} due`}>{dueNow}</b>}
+            </span>
+            {t.label}
+          </button>
+        ))}
       </nav>
 
       {editing && <EditorSheet editing={editing} ledger={ledger} onClose={() => setEditing(undefined)} onEdit={setEditing} onShowShifts={showShifts} />}

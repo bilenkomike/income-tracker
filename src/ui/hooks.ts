@@ -5,6 +5,7 @@ import {
   DEFAULT_CURRENCY,
   FrankfurterProvider,
   WithUahProvider,
+  convert,
   currentBalanceWithRates,
   monthlySummaryWithRates,
   lastDayOfMonth,
@@ -14,6 +15,7 @@ import {
   type CurrentBalance,
   type IsoMonth,
   type Ledger,
+  type Money,
   type MonthlySummary,
   type Planner,
 } from '../domain';
@@ -86,6 +88,33 @@ export function useMonthData(ledger: Ledger | undefined, month: IsoMonth, curren
   return data;
 }
 
+/**
+ * Amounts in other currencies converted at the rate of their own date, by entry id.
+ * Entries already in `currency`, or without a rate yet, are left out.
+ */
+export function useConverted(entries: { id: string; date: string; amount: Money }[], currency: CurrencyCode): Map<string, Money> {
+  const [converted, setConverted] = useState<Map<string, Money>>(new Map());
+  const foreign = entries.filter((e) => e.amount.currency !== currency && e.amount.amountMinor !== 0);
+  const key = JSON.stringify([currency, foreign.map((e) => [e.id, e.date, e.amount.amountMinor, e.amount.currency])]);
+  useEffect(() => {
+    const [target, list] = JSON.parse(key) as [CurrencyCode, [string, string, number, CurrencyCode][]];
+    let cancelled = false;
+    Promise.all(
+      list.map(async ([id, date, amountMinor, from]): Promise<[string, Money] | undefined> => {
+        try {
+          return [id, convert({ amountMinor, currency: from }, target, await rateProvider.getRates(date))];
+        } catch {
+          return undefined;
+        }
+      }),
+    ).then((rows) => !cancelled && setConverted(new Map(rows.filter((r) => r !== undefined))));
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+  return converted;
+}
+
 export { lastDayOfMonth, shiftMonth } from '../domain';
 
 export function useMonthLabel(month: IsoMonth) {
@@ -100,6 +129,12 @@ export function formatDate(date: string) {
   return new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).format(
     new Date(y, m - 1, d),
   );
+}
+
+/** "Dec 10", for places where the weekday would not fit. */
+export function formatDay(date: string) {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(new Date(y, m - 1, d));
 }
 
 /** "November 2026" */

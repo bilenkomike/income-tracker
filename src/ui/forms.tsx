@@ -28,10 +28,13 @@ import {
 } from '../domain';
 import { db, newId } from '../data/db';
 import { addCategory, deleteCategory, renameCategory, sortCategories, usageCount } from '../data/categories';
-import { Field, MoneyField } from './fields';
+import { Icon } from './bits';
+import { AmountPad, Field, MoneyField } from './fields';
 import { formatDate, monthName } from './hooks';
 import { amountText, hoursBetween, parseAmount } from './parse';
+import { categoryIcon } from './look';
 import { NoteForm, TodoForm } from './PlannerForms';
+import { Sheet } from './Sheet';
 
 export type Editing =
   | { kind: 'shift'; entry?: Shift; workplaceId?: string; date?: string }
@@ -73,12 +76,8 @@ export function EditorSheet({
   onShowShifts?: (workplaceId: string, month: string) => void;
 }) {
   const isNew = !editing.entry;
-  return (
-    <div className="sheet-backdrop" onClick={onClose}>
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={TITLES[editing.kind]} onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-head">
-          <h2>
-            {editing.kind === 'tips'
+  const title =
+    editing.kind === 'tips'
               ? 'Add tips'
               : editing.kind === 'actualPay'
                 ? 'Pay came'
@@ -88,12 +87,9 @@ export function EditorSheet({
                     ? `${isNew ? 'New' : 'Edit'} ${editing.categoryKind} category`
                     : editing.kind === 'todo' || editing.kind === 'note'
                       ? `${isNew ? 'New' : 'Edit'} ${editing.kind === 'todo' ? 'to-do' : 'note'}`
-                      : `${isNew ? 'New' : 'Edit'} ${TITLES[editing.kind].toLowerCase()}`}
-          </h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
-            ✕
-          </button>
-        </div>
+                      : `${isNew ? 'New' : 'Edit'} ${TITLES[editing.kind].toLowerCase()}`;
+  return (
+    <Sheet title={title} label={TITLES[editing.kind]} onClose={onClose}>
         {isNew && (editing.kind === 'shift' || editing.kind === 'income' || editing.kind === 'expense' || editing.kind === 'balance') && (
           <div className="segmented" role="tablist">
             {(['shift', 'income', 'expense', 'balance'] as const).map((k) => (
@@ -136,8 +132,7 @@ export function EditorSheet({
         {editing.kind === 'todo' && <TodoForm key={editing.entry?.id ?? 'new'} entry={editing.entry} due={editing.due} onDone={onClose} />}
         {editing.kind === 'note' && <NoteForm key={editing.entry?.id ?? 'new'} entry={editing.entry} date={editing.date} onDone={onClose} />}
         {editing.kind === 'workplace' && <WorkplaceForm key={editing.entry?.id ?? 'new'} entry={editing.entry} onDone={onClose} />}
-      </div>
-    </div>
+    </Sheet>
   );
 }
 
@@ -145,11 +140,13 @@ export function FormShell({
   onSubmit,
   onDelete,
   error,
+  saveLabel = 'Save',
   children,
 }: {
   onSubmit: () => Promise<void> | void;
   onDelete?: () => Promise<void> | void;
   error?: string;
+  saveLabel?: string;
   children: ReactNode;
 }) {
   const submit = async (e: FormEvent) => {
@@ -173,7 +170,7 @@ export function FormShell({
           </button>
         )}
         <button type="submit" className="btn primary">
-          Save
+          {saveLabel}
         </button>
       </div>
     </form>
@@ -373,7 +370,7 @@ function TipsForm({ entry, ledger, onDone, onEditShift }: { entry: Shift; ledger
           Save tips
         </button>
       </div>
-      <p className="muted small">Not sure yet? Tap Later. The shift stays under “Tips to add” on the Month screen.</p>
+      <p className="muted small">Not sure yet? Tap Later. The shift stays marked “Add tips” on Home.</p>
     </form>
   );
 }
@@ -556,38 +553,26 @@ function EntryForm({
     );
   }
 
-  const listId = `${kind}-categories`;
+  // A category that is no longer on the list still shows on the entries that use it.
+  const choices = category && !categories.includes(category) ? [category, ...categories] : categories;
   return (
-    <FormShell onSubmit={save} error={error} onDelete={entry ? async () => (await table.delete(entry.id), onDone()) : undefined}>
-      <MoneyField label="Amount" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
-      <Field label="Date">
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-      </Field>
-      <Field label="Category">
-        <input list={listId} value={category} placeholder={kind === 'income' ? 'Salary' : 'Groceries'} onChange={(e) => setCategory(e.target.value)} />
-        <datalist id={listId}>
-          {categories.map((c) => (
-            <option key={c} value={c} />
+    <FormShell onSubmit={save} error={error} onDelete={entry ? async () => (await table.delete(entry.id), onDone()) : undefined} saveLabel={`Save ${kind}`}>
+      <AmountPad amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency}>
+        <div className="chips scroll-chips" role="group" aria-label="Category">
+          {choices.map((c) => (
+            <button type="button" key={c} className={c === category ? 'chip active' : 'chip'} aria-pressed={c === category} onClick={() => setCategory(c === category ? '' : c)}>
+              <Icon name={categoryIcon(c, kind)} size={18} /> {c}
+            </button>
           ))}
-        </datalist>
-      </Field>
-      <div className="chips">
-        {categories.map((c) => (
-          <button type="button" key={c} className={c === category ? 'chip active' : 'chip'} onClick={() => setCategory(c)}>
-            {c}
+          <button type="button" className="chip ghost" onClick={() => setAddingCategory(true)}>
+            + New
           </button>
-        ))}
-        <button type="button" className="chip ghost" onClick={() => setAddingCategory(true)}>
-          + New
-        </button>
-      </div>
-      <Field label="Description">
-        <input
-          value={description}
-          placeholder="Optional"
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </Field>
+        </div>
+        <div className="date-note">
+          <input type="date" aria-label="Date" value={date} onChange={(e) => setDate(e.target.value)} />
+          <input value={description} aria-label="Description" placeholder="Add a note" onChange={(e) => setDescription(e.target.value)} />
+        </div>
+      </AmountPad>
     </FormShell>
   );
 }

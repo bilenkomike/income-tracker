@@ -1,4 +1,5 @@
-import { formatMoney, paysNextMonth, todayIso, type Ledger, type Money } from '../domain';
+import { formatMoney, openingDate, paysNextMonth, todayIso, type Ledger, type Money } from '../domain';
+import { BalanceLines, CategoryAvatar, Icon, MonthNav, TotalsCard } from './bits';
 import type { Editing } from './forms';
 import { formatDate, monthName, shiftMonth, useMonthData, useMonthLabel, useReportCurrency } from './hooks';
 
@@ -12,11 +13,13 @@ export function ReportView({
   month,
   setMonth,
   onEdit,
+  onBack,
 }: {
   ledger: Ledger;
   month: string;
   setMonth: (m: string) => void;
   onEdit: (e: Editing) => void;
+  onBack: () => void;
 }) {
   const [currency] = useReportCurrency();
   const { summary: s, balance, opening, error } = useMonthData(ledger, month, currency);
@@ -29,47 +32,35 @@ export function ReportView({
 
   return (
     <div className="view report">
-      <header className="month-head">
-        <button className="icon-btn" aria-label="Previous month" onClick={() => setMonth(shiftMonth(month, -1))}>
-          ‹
+      <header className="view-head">
+        <button className="round-btn back" aria-label="Back to Home" onClick={onBack}>
+          <Icon name="left" size={26} />
         </button>
-        <h1>Report · {label}</h1>
-        <button className="icon-btn" aria-label="Next month" onClick={() => setMonth(shiftMonth(month, 1))}>
-          ›
-        </button>
+        <h1 className="grow">Month report</h1>
       </header>
+      <MonthNav label={label} onStep={(n) => setMonth(shiftMonth(month, n))} />
       {error && <p className="banner">{error}</p>}
       {!ended && <p className="banner">{month === thisMonth ? 'The month is not over yet: this is the report so far.' : 'This month has not started yet.'}</p>}
 
-      <section className="card">
-        <h3>Balance</h3>
-        <dl className="lines">
-          <dt>Start of month</dt>
-          <dd>
-            {opening?.from ? (
-              fmt(opening.balance)
-            ) : (
-              <button className="link-btn" onClick={() => onEdit({ kind: 'balance', openingMonth: month })}>
-                Set
-              </button>
-            )}
-          </dd>
-          <dt>Income</dt>
-          <dd className="pos">{s && `+${fmt(s.totalIncome)}`}</dd>
-          <dt>Expenses</dt>
-          <dd className="neg">{s && `−${fmt(s.expenses)}`}</dd>
-          <dt className="total">Net for the month</dt>
-          <dd className={`total ${s && s.net.amountMinor < 0 ? 'neg' : 'pos'}`}>{s && signed(s.net)}</dd>
-          <dt className="total">{ended ? 'End of month' : 'Balance now'}</dt>
-          <dd className="total">{fmt(balance?.balance)}</dd>
-          {expectedLeft && (
-            <>
-              <dt className="sub">Pay still expected (not in the balance yet)</dt>
-              <dd className="sub">{fmt(s.expectedPay)}</dd>
-            </>
+      {balance && (
+        <section className="card">
+          <BalanceLines
+            balance={balance}
+            startLabel={
+              balance.from ? (balance.from.date === openingDate(month) ? 'Start of month' : `Balance on ${formatDate(balance.from.date)}`) : 'No balance set yet'
+            }
+            endLabel={ended ? 'End of month' : 'Balance now'}
+          />
+          {expectedLeft && <p className="muted small lines-note">{fmt(s.expectedPay)} of pay is still expected and not in the balance yet</p>}
+          {!opening?.from && (
+            <button className="link-btn small" onClick={() => onEdit({ kind: 'balance', openingMonth: month })}>
+              Set opening balance
+            </button>
           )}
-        </dl>
-      </section>
+        </section>
+      )}
+
+      <TotalsCard summary={s} />
 
       {s && (
         <section className="card">
@@ -137,20 +128,28 @@ export function ReportView({
 
       {s && (
         <section className="card">
-          <h3>Expenses · {fmt(s.expenses)}</h3>
+          <h3>Where the money went · {fmt(s.expenses)}</h3>
           {s.expenses.amountMinor === 0 ? (
             <p className="muted">No expenses.</p>
           ) : (
-            <dl className="lines">
-              {byAmount(s.expensesByCategory).map(([cat, m]) => (
-                <div key={cat} className="line-group">
-                  <dt>
-                    {cat} <span className="muted small">{Math.round((m.amountMinor / s.expenses.amountMinor) * 100)}%</span>
-                  </dt>
-                  <dd>{fmt(m)}</dd>
-                </div>
+            <ul className="bars">
+              {byAmount(s.expensesByCategory).map(([cat, m], _, all) => (
+                <li key={cat}>
+                  <CategoryAvatar name={cat} kind="expense" />
+                  <span className="bar-main">
+                    <span className="bar-label">
+                      <span>
+                        {cat} <span className="muted small">{Math.round((m.amountMinor / s.expenses.amountMinor) * 100)}%</span>
+                      </span>
+                      <span>{fmt(m)}</span>
+                    </span>
+                    <span className="bar" aria-hidden="true">
+                      <span style={{ width: `${Math.max(2, (m.amountMinor / all[0][1].amountMinor) * 100)}%` }} />
+                    </span>
+                  </span>
+                </li>
               ))}
-            </dl>
+            </ul>
           )}
         </section>
       )}
