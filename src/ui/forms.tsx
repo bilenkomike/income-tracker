@@ -108,10 +108,10 @@ export function EditorSheet({
           <ShiftForm key={editing.entry?.id ?? 'new'} entry={editing.entry} workplaceId={editing.workplaceId} date={editing.date} ledger={ledger} onDone={onClose} onAddWorkplace={() => onEdit({ kind: 'workplace' })} />
         )}
         {editing.kind === 'income' && (
-          <EntryForm key={editing.entry?.id ?? 'new'} kind="income" entry={editing.entry} date={editing.date} ledger={ledger} onDone={onClose} onEdit={onEdit} />
+          <EntryForm key={editing.entry?.id ?? 'new'} kind="income" entry={editing.entry} date={editing.date} ledger={ledger} onDone={onClose} />
         )}
         {editing.kind === 'expense' && (
-          <EntryForm key={editing.entry?.id ?? 'new'} kind="expense" entry={editing.entry} date={editing.date} ledger={ledger} onDone={onClose} onEdit={onEdit} />
+          <EntryForm key={editing.entry?.id ?? 'new'} kind="expense" entry={editing.entry} date={editing.date} ledger={ledger} onDone={onClose} />
         )}
         {editing.kind === 'balance' && (
           <BalanceForm key={editing.entry?.id ?? editing.openingMonth ?? 'new'} entry={editing.entry} openingMonth={editing.openingMonth} onDone={onClose} />
@@ -456,20 +456,19 @@ function EntryForm({
   date: presetDate,
   ledger,
   onDone,
-  onEdit,
 }: {
   kind: CategoryKind;
   entry?: IncomeEntry | Expense;
   date?: string;
   ledger: Ledger;
   onDone: () => void;
-  onEdit: (e: Editing) => void;
 }) {
   const m = useMoneyState(entry?.amount);
   const [date, setDate] = useState(entry?.date ?? presetDate ?? todayIso());
   const [category, setCategory] = useState(entry?.category ?? '');
   const [description, setDescription] = useState(entry?.description ?? '');
   const [error, setError] = useState<string>();
+  const [addingCategory, setAddingCategory] = useState(false);
   const categories = sortCategories((ledger.categories ?? []).filter((c) => c.kind === kind)).map((c) => c.name);
   const table = kind === 'income' ? db.income : db.expenses;
 
@@ -488,6 +487,24 @@ function EntryForm({
     else await db.expenses.put(row);
     onDone();
   };
+  // Shown in place of the entry's fields, not in a new sheet, so everything typed so far is kept.
+  if (addingCategory) {
+    return (
+      <>
+        <h3>New category</h3>
+        <CategoryForm
+          kind={kind}
+          ledger={ledger}
+          onDone={() => setAddingCategory(false)}
+          onPick={(name) => {
+            setCategory(name);
+            setAddingCategory(false);
+          }}
+        />
+      </>
+    );
+  }
+
   const listId = `${kind}-categories`;
   return (
     <FormShell onSubmit={save} error={error} onDelete={entry ? async () => (await table.delete(entry.id), onDone()) : undefined}>
@@ -509,7 +526,7 @@ function EntryForm({
             {c}
           </button>
         ))}
-        <button type="button" className="chip ghost" onClick={() => onEdit({ kind: 'category', categoryKind: kind })}>
+        <button type="button" className="chip ghost" onClick={() => setAddingCategory(true)}>
           + New
         </button>
       </div>
@@ -524,12 +541,31 @@ function EntryForm({
   );
 }
 
-function CategoryForm({ kind, entry, ledger, onDone }: { kind: CategoryKind; entry?: Category; ledger: Ledger; onDone: () => void }) {
+function CategoryForm({
+  kind,
+  entry,
+  ledger,
+  onDone,
+  onPick,
+}: {
+  kind: CategoryKind;
+  entry?: Category;
+  ledger: Ledger;
+  onDone: () => void;
+  /** Set when adding from an income or expense: gets the name to use on it (also when it was on the list already). */
+  onPick?: (name: string) => void;
+}) {
   const [name, setName] = useState(entry?.name ?? '');
   const [error, setError] = useState<string>();
   const used = entry ? usageCount(ledger, entry) : 0;
   const save = async () => {
     try {
+      if (onPick) {
+        const typed = name.trim();
+        const existing = (ledger.categories ?? []).find((c) => c.kind === kind && c.name.toLowerCase() === typed.toLowerCase());
+        if (!existing) await addCategory(kind, typed);
+        return onPick(existing?.name ?? typed);
+      }
       if (entry) await renameCategory(entry, name);
       else await addCategory(kind, name);
       onDone();
@@ -548,6 +584,11 @@ function CategoryForm({ kind, entry, ledger, onDone }: { kind: CategoryKind; ent
       </Field>
       {error && <p className="form-error">{error}</p>}
       <div className="form-actions">
+        {onPick && (
+          <button type="button" className="btn" onClick={onDone}>
+            Back
+          </button>
+        )}
         {canDelete && (
           <button
             type="button"
