@@ -17,10 +17,18 @@ const fmt = (m?: Money) => (m ? formatMoney(m) : 'mixed currencies');
 const payText = (p: Workplace) =>
   p.payDay === 0 ? 'pay counted in the same month' : `paid ~day ${p.payDay ?? DEFAULT_PAY_DAY} of next month`;
 
-export function RestaurantsView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: Editing) => void }) {
+export function RestaurantsView({
+  ledger,
+  onEdit,
+  onShowShifts,
+}: {
+  ledger: Ledger;
+  onEdit: (e: Editing) => void;
+  onShowShifts: (workplaceId: string, month: string) => void;
+}) {
   const [openId, setOpenId] = useState<string>();
   const open = ledger.workplaces.find((w) => w.id === openId);
-  if (open) return <RestaurantDetail ledger={ledger} workplace={open} onEdit={onEdit} onBack={() => setOpenId(undefined)} />;
+  if (open) return <RestaurantDetail ledger={ledger} workplace={open} onEdit={onEdit} onShowShifts={onShowShifts} onBack={() => setOpenId(undefined)} />;
 
   const places = [...ledger.workplaces].sort((a, b) => Number(!!a.archived) - Number(!!b.archived) || a.name.localeCompare(b.name));
   return (
@@ -65,11 +73,13 @@ function RestaurantDetail({
   ledger,
   workplace: w,
   onEdit,
+  onShowShifts,
   onBack,
 }: {
   ledger: Ledger;
   workplace: Workplace;
   onEdit: (e: Editing) => void;
+  onShowShifts: (workplaceId: string, month: string) => void;
   onBack: () => void;
 }) {
   const history = workplaceHistory(ledger, w.id);
@@ -131,12 +141,19 @@ function RestaurantDetail({
         const monthTips = sumSame([m.cardTips, m.cashTips].filter((t): t is Money => !!t && t.amountMinor !== 0));
         return (
           <section key={m.month} className="history-month">
-            <h3 className="section-title">
-              {monthName(m.month)}
-              <span className="muted small">
-                {' '}
-                · {m.shifts.length} {m.shifts.length === 1 ? 'shift' : 'shifts'} · {m.hours} h
+            <h3 className="section-title month-title">
+              <span>
+                {monthName(m.month)}
+                <span className="muted small">
+                  {' '}
+                  · {m.shifts.length} {m.shifts.length === 1 ? 'shift' : 'shifts'} · {m.hours} h
+                </span>
               </span>
+              {m.shifts.length > 0 && (
+                <button className="link-btn small" onClick={() => onShowShifts(w.id, m.month)}>
+                  Shifts ›
+                </button>
+              )}
             </h3>
             <ul className="entries">
               <li>

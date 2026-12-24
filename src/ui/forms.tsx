@@ -12,6 +12,7 @@ import {
   paysNextMonth,
   DEFAULT_PAY_DAY,
   shiftMonth,
+  shiftTimesOn,
   type ActualPay,
   type BalanceSnapshot,
   type Category,
@@ -62,11 +63,14 @@ export function EditorSheet({
   ledger,
   onClose,
   onEdit,
+  onShowShifts,
 }: {
   editing: Editing;
   ledger: Ledger;
   onClose: () => void;
   onEdit: (e: Editing) => void;
+  /** Open the Shifts screen for one restaurant and month. */
+  onShowShifts?: (workplaceId: string, month: string) => void;
 }) {
   const isNew = !editing.entry;
   return (
@@ -122,7 +126,13 @@ export function EditorSheet({
         {editing.kind === 'tips' && (
           <TipsForm key={editing.entry.id} entry={editing.entry} ledger={ledger} onDone={onClose} onEditShift={() => onEdit({ kind: 'shift', entry: editing.entry })} />
         )}
-        {editing.kind === 'actualPay' && <ActualPayForm key={`${editing.workplaceId}-${editing.month}`} editing={editing} ledger={ledger} onDone={onClose} />}
+        {editing.kind === 'actualPay' && <ActualPayForm
+            key={`${editing.workplaceId}-${editing.month}`}
+            editing={editing}
+            ledger={ledger}
+            onDone={onClose}
+            onShowShifts={onShowShifts && (() => (onClose(), onShowShifts(editing.workplaceId, editing.month)))}
+          />}
         {editing.kind === 'todo' && <TodoForm key={editing.entry?.id ?? 'new'} entry={editing.entry} due={editing.due} onDone={onClose} />}
         {editing.kind === 'note' && <NoteForm key={editing.entry?.id ?? 'new'} entry={editing.entry} date={editing.date} onDone={onClose} />}
         {editing.kind === 'workplace' && <WorkplaceForm key={editing.entry?.id ?? 'new'} entry={editing.entry} onDone={onClose} />}
@@ -233,6 +243,15 @@ function ShiftForm({
     if (h !== undefined) setHours(String(h));
   };
 
+  /** The typed From/To, kept as the shift's start and end so the Shifts screen can show them. */
+  const savedTimes = () => {
+    const sameAsTimer =
+      entry?.startedAt && entry.endedAt && date === entry.date && start === localTime(entry.startedAt) && end === localTime(entry.endedAt);
+    if (sameAsTimer) return { startedAt: entry.startedAt, endedAt: entry.endedAt };
+    const t = shiftTimesOn(date, start, end);
+    return { startedAt: t?.startedAt, endedAt: t?.endedAt };
+  };
+
   const h = parseAmount(hours);
   const r = parseAmount(rate.amount);
   const preview =
@@ -245,6 +264,7 @@ function ShiftForm({
     if (!date) return setError('Pick a date.');
     if (!(h > 0) || h > 24) return setError('Hours must be between 0 and 24.');
     if ([r, c, k].some((v) => Number.isNaN(v) || v < 0)) return setError('Amounts must be positive numbers.');
+    if (!start !== !end) return setError('Enter both From and To, or leave both empty.');
     await db.shifts.put({
       id: entry?.id ?? newId(),
       workplaceId,
@@ -254,8 +274,7 @@ function ShiftForm({
       cardTips: money(c, card.currency),
       cashTips: money(k, cash.currency),
       note: note.trim() || undefined,
-      startedAt: entry?.startedAt,
-      endedAt: entry?.endedAt,
+      ...savedTimes(),
       // Still waiting for tips only while none have been entered.
       tipsPending: entry?.tipsPending && c === 0 && k === 0 ? true : undefined,
     });
@@ -367,10 +386,12 @@ function ActualPayForm({
   editing,
   ledger,
   onDone,
+  onShowShifts,
 }: {
   editing: Extract<Editing, { kind: 'actualPay' }>;
   ledger: Ledger;
   onDone: () => void;
+  onShowShifts?: () => void;
 }) {
   const { workplaceId, month } = editing;
   const existing = editing.entry ?? (ledger.actualPay ?? []).find((a) => a.workplaceId === workplaceId && a.month === month);
@@ -437,6 +458,36 @@ function ActualPayForm({
             </button>
           )}
         </div>
+      )}
+      {shifts.length > 0 && (
+        <details className="card breakdown">
+          <summary>
+            {shifts.length} {shifts.length === 1 ? 'shift' : 'shifts'} · {hours} h
+          </summary>
+          <dl className="lines">
+            {[...shifts]
+              .sort((a, b) => a.date.localeCompare(b.date) || (a.startedAt ?? '').localeCompare(b.startedAt ?? ''))
+              .map((s) => (
+                <div key={s.id} className="line-group">
+                  <dt>
+                    {formatDate(s.date)}
+                    {s.startedAt && s.endedAt && (
+                      <span className="muted small">
+                        {' '}
+                        {localTime(s.startedAt)}–{localTime(s.endedAt)}
+                      </span>
+                    )}
+                  </dt>
+                  <dd>{s.hours} h</dd>
+                </div>
+              ))}
+          </dl>
+          {onShowShifts && (
+            <button type="button" className="link-btn small" onClick={onShowShifts}>
+              Open in Shifts ›
+            </button>
+          )}
+        </details>
       )}
       <MoneyField label="Amount that came" amount={m.amount} currency={m.currency} onAmount={m.setAmount} onCurrency={m.setCurrency} />
       <Field label="Came on">
