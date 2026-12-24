@@ -15,6 +15,7 @@ Personal income and expense tracker, built as an installable web app (PWA) for i
 - To-do list with optional due dates (overdue and today highlighted) and simple notes; to-dos and notes with a date show on the calendar
 - Backup export and restore (JSON, includes to-dos and notes) and CSV export for spreadsheets
 - Looks like a banking app: balance and quick actions on Home, activity by day, restaurants as cards, amounts typed on a number pad. Dark mode follows the phone
+- Optional Face ID lock (Settings) with a backup PIN, checked on the device with no server. It is a screen lock, not encryption: the stored data and exported backups are not encrypted. If Face ID and the PIN are both lost, the lock can be removed after a 24-hour wait and the data stays
 - Works offline and installs to the iPhone home screen
 
 ## Development

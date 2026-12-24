@@ -1,0 +1,12 @@
+/* While the app is locked or in the background, nothing of it can be seen, tapped or read aloud. It stays
+   mounted so a half-filled form survives. */
+.app-locked, .app-covered #root { visibility: hidden; }
+.lock-screen { visibility: visible; position: fixed; inset: 0; z-index: 20; overflow-y: auto; overscroll-behavior: contain; background: var(--bg); display: flex; flex-direction: column; padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); }
+.app-covered .lock-screen { visibility: hidden; }
+.lock-body { margin: auto; width: 100%; max-width: 340px; display: flex; flex-direction: column; gap: 12px; text-align: center; }
+.lock-body p { margin: 0; }
+.lock-icon { width: 76px; height: 76px; border-radius: 18px; margin: 0 auto 4px; }
+.lock-body .link-btn { min-height: 44px; }
+.lock-body .btn.primary { min-height: 52px; }
+.pin-input { -webkit-text-security: disc; }
+.lock-screen .pin-input { width: 100%; min-height: 52px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); font-size: 1.5rem; letter-spacing: 0.4em; text-align: center; }

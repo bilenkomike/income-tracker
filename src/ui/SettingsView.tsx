@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { todayIso, type Ledger } from '../domain';
 import { createBackup, downloadFile, ledgerToCsv, parseBackup, restoreBackup } from '../data/backup';
 import { requestPersistentStorage } from '../data/db';
+import { AppLockSection } from './AppLockSection';
 import { CategoriesSection } from './CategoriesSection';
 import { currencyOptions } from './currencies';
 import type { Editing } from './forms';
@@ -56,6 +57,8 @@ export function SettingsView({ ledger, onEdit }: { ledger: Ledger; onEdit: (e: E
       </section>
 
       <CategoriesSection ledger={ledger} onEdit={onEdit} />
+
+      <AppLockSection />
 
       <section className="card">
         <h3>Backup</h3>
